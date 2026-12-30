@@ -109,7 +109,7 @@ export class ContainerScreen {
     div.addEventListener('touchstart', (e) => this.onTouchStart(spec, e), { passive: false });
     div.addEventListener('touchmove', (e) => this.onTouchMove(e), { passive: false });
     div.addEventListener('touchend', (e) => this.onTouchEnd(e), { passive: false });
-    div.addEventListener('touchcancel', (e) => this.onTouchEnd(e), { passive: false });
+    div.addEventListener('touchcancel', (e) => this.onTouchEnd(e, true), { passive: false });
     this.slots.push(spec);
     return spec;
   }
@@ -207,7 +207,7 @@ export class ContainerScreen {
   // appui bref = clic gauche ; appui long = clic droit (prendre la moitié / déposer un objet) ;
   // glisser avec un objet en main = un objet par case survolée ; glisser depuis une pile = la déplacer
   onTouchStart(sl, e) {
-    e.preventDefault(); e.stopPropagation();
+    if (e.cancelable) e.preventDefault(); e.stopPropagation();
     if (this.touchSt) return;
     const t = e.changedTouches[0];
     const st = this.touchSt = { id: t.identifier, sl, fired: false, carry: false, over: null };
@@ -237,7 +237,7 @@ export class ContainerScreen {
   onTouchMove(e) {
     const st = this.touchSt;
     if (!st) return;
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     const target = this.touchSlotAt(e);
     if (target === undefined || !target || (target === st.sl && !st.fired)) return;
     this.ui.showTooltip(null);
@@ -258,19 +258,20 @@ export class ContainerScreen {
     else if (this.drag) this.onEnter(target, { buttons: 2 });
   }
 
-  onTouchEnd(e) {
+  // cancelled : geste interrompu par le téléphone (appel, geste système) → aucun clic, la pile revient
+  onTouchEnd(e, cancelled = false) {
     const st = this.touchSt;
     if (!st || ![...e.changedTouches].some((t) => t.identifier === st.id)) return;
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     clearTimeout(st.timer);
     this.touchSt = null;
     this.ui.showTooltip(null);
     if (st.carry) {
-      const dest = st.over && !st.over.output ? st.over : st.sl;
+      const dest = !cancelled && st.over && !st.over.output ? st.over : st.sl;
       if (this.cursor) this.onDown(dest, { button: 0, shiftKey: false });
       if (this.cursor && dest !== st.sl && !st.sl.get()) this.onDown(st.sl, { button: 0, shiftKey: false });
       this.lastPick = null;
-    } else if (!st.fired) this.onDown(st.sl, { button: 0, shiftKey: false });
+    } else if (!st.fired && !cancelled) this.onDown(st.sl, { button: 0, shiftKey: false });
     this.onUp();
   }
 
@@ -370,6 +371,8 @@ export class ContainerScreen {
   }
 
   close() {
+    // doigt encore posé : l'appui long ne doit plus rien prendre une fois la fenêtre fermée
+    if (this.touchSt) { clearTimeout(this.touchSt.timer); this.touchSt = null; }
     this.onClose && this.onClose();
   }
 }
