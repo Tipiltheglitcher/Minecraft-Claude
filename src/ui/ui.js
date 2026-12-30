@@ -119,15 +119,17 @@ export class UI {
     const mk = (name, down, up) => {
       const b = el('div', 'tbtn t' + name, this.touchEl);
       b.innerHTML = TICON[name];
-      b.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); inp.touch.lastTouch = performance.now(); this.game.audio.init(); b.classList.add('down'); down(); }, { passive: false });
-      const end = (e) => { e.preventDefault(); e.stopPropagation(); b.classList.remove('down'); up && up(); };
+      b.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); e.stopPropagation(); inp.touch.lastTouch = performance.now(); this.game.audio.init(); b.classList.add('down'); down(); }, { passive: false });
+      const end = (e) => { if (e.cancelable) e.preventDefault(); e.stopPropagation(); b.classList.remove('down'); up && up(); };
       b.addEventListener('touchend', end, { passive: false });
       b.addEventListener('touchcancel', end, { passive: false });
       tb[name] = b;
       return b;
     };
     mk('jump', () => inp.press(inp.binds.jump, true), () => inp.press(inp.binds.jump, false));
-    mk('sneak', () => { const k = inp.binds.sneak; const on = !inp.keys.has(k); inp.press(k, on); tb.sneak.classList.toggle('on', on); });
+    // bascule ; avec l'option « S'accroupir : Basculer », c'est le jeu qui bascule à chaque appui
+    mk('sneak', () => { const k = inp.binds.sneak; inp.press(k, this.game.settings.toggleSneak || !inp.keys.has(k)); },
+      () => { if (this.game.settings.toggleSneak) inp.press(inp.binds.sneak, false); });
     mk('drop', () => this.game.interaction.dropSelected(false));
     mk('inv', () => this.openInventory());
     mk('chat', () => this.openChat(''));
@@ -141,7 +143,7 @@ export class UI {
     this.hotSlots.forEach((d, i) => {
       let timer = 0;
       d.addEventListener('touchstart', (e) => {
-        e.preventDefault(); e.stopPropagation();
+        if (e.cancelable) e.preventDefault(); e.stopPropagation();
         inp.touch.lastTouch = performance.now();
         const p = this.game.player;
         if (!p || this.game.state !== 'playing') return;
@@ -149,10 +151,11 @@ export class UI {
         clearTimeout(timer);
         timer = setTimeout(() => this.game.interaction.dropSelected(false), 600);
       }, { passive: false });
-      const end = (e) => { e.preventDefault(); clearTimeout(timer); };
+      const end = (e) => { if (e.cancelable) e.preventDefault(); clearTimeout(timer); };
       d.addEventListener('touchend', end, { passive: false });
       d.addEventListener('touchcancel', end, { passive: false });
     });
+    this.bindRotatedScroll();
     // marges des encoches et bords arrondis (env(safe-area-inset-*))
     this.safeProbe = el('div', 'safeprobe', document.body);
     // plein écran automatique au premier appui (cache la barre d'adresse) puis paysage forcé
@@ -165,6 +168,37 @@ export class UI {
     document.addEventListener('fullscreenchange', () => setTimeout(relayout, 100));
     document.addEventListener('webkitfullscreenchange', () => setTimeout(relayout, 100));
     this.setTouchMode(matchMedia('(pointer: coarse)').matches);
+  }
+
+  // Affichage tourné : les navigateurs ne savent pas faire défiler au doigt une liste tournée d'un quart de tour,
+  // on déplace donc la liste nous-mêmes (sans effet quand l'écran n'est pas tourné)
+  bindRotatedScroll() {
+    let sc = null;
+    const find = (tg, id) => [...tg].find((t) => t.identifier === id);
+    this.root.addEventListener('touchstart', (e) => {
+      if (sc || !this.rotated || e.target.closest('input[type=range]')) return;
+      const t = e.changedTouches[0];
+      const list = [];
+      for (let n = e.target; n && n !== this.root; n = n.parentElement) {
+        if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) list.push(n);
+      }
+      if (list.length) sc = { id: t.identifier, list, y: this.toGame(t.clientX, t.clientY)[1], moved: false };
+    }, { passive: true });
+    this.root.addEventListener('touchmove', (e) => {
+      const t = sc && find(e.changedTouches, sc.id);
+      if (!t) return;
+      const y = this.toGame(t.clientX, t.clientY)[1];
+      if (!sc.moved && Math.abs(y - sc.y) < 8) return;
+      sc.moved = true;
+      if (e.cancelable) e.preventDefault();
+      // la liste sous le doigt d'abord, puis celle qui la contient quand elle est au bout
+      let d = sc.y - y;
+      for (const n of sc.list) { const s = n.scrollTop; n.scrollTop += d; d -= n.scrollTop - s; if (Math.abs(d) < 1) break; }
+      sc.y = y;
+    }, { passive: false });
+    const end = (e) => { if (sc && find(e.changedTouches, sc.id)) sc = null; };
+    this.root.addEventListener('touchend', end);
+    this.root.addEventListener('touchcancel', end);
   }
 
   canFullscreen() {
@@ -300,6 +334,8 @@ export class UI {
       this.touchEl.style.display = show ? 'block' : 'none';
       if (show) { this.updateRotation(); this.layoutTouch(); this.iosHint(); }
     }
+    // le bouton s'accroupir montre l'état réel (le chat ou une perte de focus relâche les touches)
+    if (show) this.tb.sneak.classList.toggle('on', !!(g.settings.toggleSneak ? g.sneakLatch : g.input.held('sneak')));
     if (show && ++this._touchFrames % 60 === 0) {
       // la barre d'action change de taille (échelle de l'interface, mode de jeu) : on vérifie de temps en temps
       const hb = this.hotbar.parentElement;
@@ -480,7 +516,8 @@ export class UI {
       }
       return;
     }
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    // e.key : les claviers à l'écran d'Android laissent souvent e.code vide
+    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.key === 'Enter') {
       const v = this.chatInput.value.trim();
       if (v) {
         this.chatHistory.push(v);

@@ -47,6 +47,7 @@ Si le navigateur refuse le verrouillage de la souris (page intégrée dans une a
 | ⤒ / ⇩ / ⇣ | Sauter (double appui : voler en créatif) / s'accroupir (bascule) / jeter un objet |
 | Barre d'action | Toucher une case pour la choisir, appui long pour jeter un objet |
 | 🎒 💬 ⛶ ⏸ | Inventaire, chat, plein écran, pause |
+| Chat | Entrée : envoyer ; toucher le jeu à côté : fermer |
 | Inventaire | Appui bref : prendre / poser ; appui long : prendre la moitié ou poser un objet ; glisser avec un objet en main : un objet par case ; glisser une pile : la déplacer ; ⇄ : déplacement rapide ; ✕ : fermer |
 
 ## Contenu
@@ -158,6 +159,7 @@ Ensuite :
 - `node tools/logic-test.mjs` rejoue toute la progression (artisanat, four, minage, portails, yeux de l'Ender, dragon, générique, sauvegarde) ;
 - `node tools/feature-test.mjs` vérifie les autres mécaniques (lit, portes, TNT, creeper, squelette, zombie, seaux, agriculture, apparitions, enchantement, commerce, alambic, mort) ;
 - `node tools/menu-test.mjs` parcourt les menus avec de vrais clics (dont le changement d'une touche) ;
+- `node tools/touch-test.mjs [page] [téléphone] [étape]` simule un téléphone à écran tactile (paysage, portrait, petit écran) et vérifie toutes les commandes au doigt ;
 - `node tools/perf-test.mjs [page] [distance]` mesure le temps du fil principal pendant un vol rapide ; `node tools/profile.mjs` affiche les fonctions les plus coûteuses (profileur de Chrome) ; `node tools/bench.mjs` mesure génération, éclairage et maillage dans Node ;
 - `node tools/hitch-test.mjs` repère les images lentes (marche, sauts, nuit avec monstres, sauvegarde) et indique quelle partie du code les cause ; `node tools/sound-analysis.mjs` affiche la sonie et la part d'aigus de chaque bruitage ;
 - `node tools/music-test.mjs` vérifie que la musique joue au menu puis s'enchaîne en jeu ;

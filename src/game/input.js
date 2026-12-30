@@ -96,12 +96,13 @@ export class Input {
     c.addEventListener('touchstart', (e) => this.onTouch(e, 'start'), { passive: false });
     c.addEventListener('touchmove', (e) => this.onTouch(e, 'move'), { passive: false });
     c.addEventListener('touchend', (e) => this.onTouch(e, 'end'), { passive: false });
-    c.addEventListener('touchcancel', (e) => this.onTouch(e, 'end'), { passive: false });
+    c.addEventListener('touchcancel', (e) => this.onTouch(e, 'cancel'), { passive: false });
   }
 
   // soft : en cas de refus, on reste en jeu avec « Cliquez pour jouer » au lieu d'ouvrir la pause
   requestLock(soft = false) {
-    if (this.game.state !== 'playing') return;
+    // au doigt, pas de souris à capturer
+    if (this.game.state !== 'playing' || this.game.ui.touchMode) return;
     this.softUntil = soft ? performance.now() + 1500 : 0;
     try {
       const p = this.canvas.requestPointerLock();
@@ -170,8 +171,12 @@ export class Input {
     const ui = this.game.ui;
     ui.setTouchMode(true);
     const playing = this.game.state === 'playing' && !ui.screenOpen();
-    if (!playing && kind === 'start') return;
-    e.preventDefault();
+    if (!playing && kind === 'start') {
+      // toucher le jeu à côté du chat le ferme (pas de touche Échap sur un téléphone)
+      if (ui.chatOpen) { if (e.cancelable) e.preventDefault(); ui.closeChat(); }
+      return;
+    }
+    if (e.cancelable) e.preventDefault();
     this.game.audio.init();
     t.active = true;
     const w = ui.viewW();
@@ -215,7 +220,7 @@ export class Input {
         if (tt.identifier === t.lookId) {
           if (t.holding === 'use') this.mouse.right = false;
           else if (t.holding) this.mouse.left = false;
-          else if (playing && !t.dragged && now - t.lookStart < 350) {
+          else if (kind === 'end' && playing && !t.dragged && now - t.lookStart < 350) {
             if (this.game.interaction.touchAction(false) === 'attack') this.clicked.left = true;
             else this.clicked.right = true;
           }
