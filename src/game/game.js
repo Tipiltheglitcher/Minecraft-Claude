@@ -439,7 +439,8 @@ export class Game {
       if (inp.doubleHit('jump') && p.creative) { p.flying = !p.flying; if (p.gamemode === 'spectator') p.flying = true; }
       const sneak = s.toggleSneak ? this.sneakLatch : h('sneak');
       const sprint = (s.toggleSprint ? this.sprintLatch : h('sprint')) || this.sprintToggle || (inp.touch.sprint && fwd > 0);
-      p.input = { forward: fwd, strafe: str, jump: h('jump'), sneak, sprint };
+      // hit : un appui très bref, terminé entre deux ticks, compte aussi comme un saut
+      p.input = { forward: fwd, strafe: str, jump: h('jump') || inp.hit('jump'), sneak, sprint };
       if (inp.hit('drop') && !p.dead) this.interaction.dropSelected(h('sprint') || inp.down('ControlLeft') || inp.down('ControlRight'));
     } else p.input = { forward: 0, strafe: 0, jump: false, sneak: false, sprint: false };
     if (p.gamemode === 'spectator') { p.noClip = true; p.flying = true; }

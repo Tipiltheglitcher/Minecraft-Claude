@@ -57,6 +57,9 @@ button, input, select { font-family: var(--font); }
 
 /* ---------- Emplacements ---------- */
 .slot { position: relative; width: var(--slot); height: var(--slot); background: #8b8b8b; box-shadow: inset calc(1px * var(--gs)) calc(1px * var(--gs)) 0 #373737, inset calc(-1px * var(--gs)) calc(-1px * var(--gs)) 0 #fff; pointer-events: auto; flex: none; }
+.slot > * { pointer-events: none; } /* l'icône est recréée quand la case change : le doigt doit viser la case, sinon la fin de l'appui se perd */
+.container .slot, .hotbar .slot { touch-action: none; }
+.cgrid .slot, .rblist .slot, .trades .slot { touch-action: auto; } /* listes : défiler au doigt */
 .slot.hasbg::before { content: ''; position: absolute; inset: 12%; background: var(--bg) center / contain no-repeat; opacity: 0.25; filter: grayscale(1); image-rendering: pixelated; }
 .slot .icon { position: absolute; left: 50%; top: 50%; width: var(--ic); height: var(--ic); transform: translate(-50%, -50%); background-size: contain; background-repeat: no-repeat; image-rendering: pixelated; }
 .slot .count { position: absolute; right: calc(1px * var(--gs)); bottom: 0; font-size: calc(8px * var(--gs)); font-weight: 600; text-shadow: calc(1px * var(--gs) / 2) calc(1px * var(--gs) / 2) 0 #3f3f3f; color: #fff; line-height: 1; }
@@ -219,9 +222,9 @@ button.opt { background: #6f6f6f linear-gradient(#8a8a8a, #626262); color: #e0e0
 /* ---------- Tactile ---------- */
 /* (positions et tailles calculées par ui.layoutTouch selon l'écran et la barre d'action) */
 .touch { position: absolute; inset: 0; pointer-events: none; display: none; }
-.tbtn { position: absolute; pointer-events: auto; width: 60px; height: 60px; border-radius: 50%; background: rgba(0, 0, 0, 0.3); border: 2px solid rgba(255, 255, 255, 0.5); color: #fff; display: flex; align-items: center; justify-content: center; touch-action: none; -webkit-tap-highlight-color: transparent; }
-.tbtn svg { width: 50%; height: 50%; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6)); }
-.tbtn.down, .tbtn.on { background: rgba(255, 255, 255, 0.35); border-color: #fff; }
+.touch .tbtn { position: absolute; pointer-events: auto; width: 60px; height: 60px; border-radius: 50%; background: rgba(0, 0, 0, 0.3); border: 2px solid rgba(255, 255, 255, 0.5); color: #fff; display: flex; align-items: center; justify-content: center; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.touch .tbtn svg { width: 50%; height: 50%; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6)); }
+.touch .tbtn.down, .touch .tbtn.on { background: rgba(255, 255, 255, 0.35); border-color: #fff; }
 .tjoy { position: absolute; left: 0; top: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.22); border: 2px solid rgba(255, 255, 255, 0.35); pointer-events: none; }
 .tjoy.idle { opacity: 0.45; }
 .tjoy.sprint { border-color: #ffff80; }
