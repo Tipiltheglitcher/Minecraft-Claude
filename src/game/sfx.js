@@ -217,15 +217,19 @@ function voice(r, { dur, f0, formants, env, jitter = 0.01, breath = 0.05, fry = 
   const F = formants(0).map(([f, q]) => new Biquad('bp', f, q));
   let ph = 0, jit = 0, jitT = 0, period = 0, cur = formants(0);
   const asp = new Biquad('hp', 1500, 0.7);
+  const chest = new Biquad('peak', Math.max(90, f0(0.3) * 1.5), 0.9, 5);
+  let tilt = 0, drift = 0, driftT = 0;
   for (let i = 0; i < n; i++) {
     const u = i / n;
     if ((i & 63) === 0) {
       cur = formants(u);
       for (let k = 0; k < F.length; k++) F[k].set(cur[k][0], cur[k][1]);
       jitT = r.bi() * jitter;
+      if (r.next() < 0.06) driftT = r.bi() * (0.015 + jitter * 0.6);
     }
+    drift += (driftT - drift) * 0.0006;
     jit += (jitT - jit) * 0.01;
-    const f = Math.max(20, f0(u) * (1 + jit + vib * Math.sin(TAU * vibRate * i / RATE)));
+    const f = Math.max(20, f0(u) * (1 + jit + drift + vib * Math.sin(TAU * vibRate * i / RATE)));
     const dt = f / RATE;
     ph += dt;
     if (ph >= 1) { ph -= 1; period++; }
@@ -233,14 +237,15 @@ function voice(r, { dur, f0, formants, env, jitter = 0.01, breath = 0.05, fry = 
     if (fry) s *= 1 + fry * ((period & 1) ? 0.6 : -0.6) * (0.5 + 0.5 * r.next());
     // souffle modulé par la phase (plus présent à l'ouverture de la glotte)
     const nz = asp.p(r.bi()) * breath * (0.4 + 0.6 * (1 - ph));
-    const src = s + nz;
+    tilt += (s - tilt) * 0.35;
+    const src = tilt * 1.15 + nz;
     let y = 0;
     for (let k = 0; k < F.length; k++) y += F[k].p(src) * cur[k][2];
     let e = env(u, i / RATE);
     if (tremolo) e *= 1 - tremolo * (0.5 + 0.5 * Math.sin(TAU * tremRate * i / RATE));
-    out[i] = y * e;
+    out[i] = chest.p(y) * e;
   }
-  filt(out, 'lp', 4200, 0.6);
+  filt(out, 'lp', 5200, 0.6);
   return fadeEdges(out, 0.004, 0.02);
 }
 
@@ -299,117 +304,106 @@ function lerpF(A, B, t, shift = 1) {
 }
 
 // ---------- matières (casser/poser et pas/frappe) ----------
+// Un pas = talon (appui sourd) puis pointe (frottement plus léger) ; un bloc cassé = choc,
+// corps résonant propre à la matière, puis débris qui retombent de plus en plus espacés.
+function thump(out, r, t, f, dur, amp) {
+  chirp(out, t, dur, f * r.range(0.94, 1.06), f * 0.5, amp);
+  return out;
+}
+
+// Souffle filtré avec enveloppe attaque/chute
+function rustle(out, r, t, dur, lo, hi, amp, attack = 0.12) {
+  const n = pink(r, dur);
+  filt(n, 'hp', lo, 0.6); filt(n, 'lp', hi, 0.6);
+  envelope(n, (u) => (u < attack ? u / attack : Math.pow(1 - (u - attack) / (1 - attack), 2.4)));
+  return mix(out, norm(n), amp, t);
+}
+
+// Débris : petits chocs résonants, de plus en plus faibles et espacés
+function debris(out, r, { t0 = 0.04, count = 6, fmin, fmax, ring = 0.02, amp = 0.4 }) {
+  let t = t0;
+  for (let k = 0; k < count; k++) {
+    const f = fmin * Math.pow(fmax / fmin, r.next()), tmp = buf(ring * 1.6);
+    modal(tmp, strike(r, 0.0015, 5000), [[f, ring, 1], [f * r.range(1.5, 1.9), ring * 0.6, 0.45]]);
+    mix(out, norm(tmp), amp * Math.pow(1 - k / count, 1.3) * r.range(0.6, 1), t);
+    t += r.range(0.012, 0.03) * (1 + k * 0.25);
+  }
+  return out;
+}
+
+const hit = (r, dur, soft, cut, modes) => { const b = buf(dur); modal(b, strike(r, soft, cut), modes); return norm(b); };
+
 const MAT = {
   stone(r, step) {
-    const dur = step ? 0.16 : 0.3;
-    const out = buf(dur);
-    grain(out, r, 0, 0.006, 3500, 0.8, 1.2);
-    grains(out, r, { span: step ? 0.05 : 0.12, count: step ? 7 : 22, fmin: 900, fmax: 4200, q: 2.2, dmin: 0.004, dmax: 0.018, amp: 0.9 });
-    const body = buf(dur);
-    modal(body, strike(r, 0.004, 3000), [[r.range(420, 520), 0.05, 0.7], [r.range(900, 1100), 0.035, 0.5], [r.range(1600, 1900), 0.03, 0.4]]);
-    mix(out, norm(body), 0.5);
-    const thud = buf(0.08);
-    chirp(thud, 0, 0.07, 150, 70, 1);
-    mix(out, thud, step ? 0.25 : 0.4);
+    const out = buf(step ? 0.2 : 0.42), f = r.range(300, 370);
+    mix(out, hit(r, 0.14, 0.004, 2600, [[f, 0.05, 1], [f * 2.63, 0.035, 0.6], [f * 5.1, 0.022, 0.35]]), step ? 0.55 : 0.8);
+    thump(out, r, 0, 130, 0.07, step ? 0.45 : 0.7);
+    if (step) { rustle(out, r, 0.055, 0.09, 700, 3200, 0.22); debris(out, r, { t0: 0.06, count: 2, fmin: 1100, fmax: 2200, ring: 0.012, amp: 0.16 }); }
+    else { rustle(out, r, 0, 0.16, 500, 3000, 0.4, 0.02); debris(out, r, { count: 9, fmin: 700, fmax: 2600, ring: 0.02, amp: 0.5 }); }
     return out;
   },
   wood(r, step) {
-    const dur = step ? 0.18 : 0.35;
-    const out = buf(dur);
-    const f = r.range(170, 240) * (step ? 1.2 : 1);
-    modal(out, strike(r, 0.006, 2500), [[f, step ? 0.07 : 0.12, 1], [f * 2.32, 0.06, 0.6], [f * 3.9, 0.04, 0.4], [f * 5.6, 0.03, 0.25], [f * 8.1, 0.02, 0.15]]);
-    norm(out);
-    const cr = buf(dur);
-    grains(cr, r, { span: step ? 0.03 : 0.09, count: step ? 3 : 10, fmin: 1200, fmax: 3500, q: 3, amp: 0.5 });
-    mix(out, cr, step ? 0.25 : 0.45);
-    grain(out, r, 0, 0.004, 2500, 1, 0.6);
+    const out = buf(step ? 0.22 : 0.45), f = r.range(150, 190) * (step ? 1.15 : 1);
+    mix(out, hit(r, 0.3, 0.007, 1800, [[f, 0.13, 1], [f * 2.1, 0.09, 0.7], [f * 3.4, 0.06, 0.4], [f * 5.2, 0.035, 0.22]]), step ? 0.8 : 1);
+    if (step) mix(out, hit(r, 0.12, 0.005, 1500, [[f * 1.35, 0.06, 1], [f * 2.9, 0.04, 0.4]]), 0.3, 0.06);
+    else {
+      // fibres qui cèdent, puis éclats
+      grains(out, r, { span: 0.07, count: 9, fmin: 700, fmax: 2400, q: 2.5, dmin: 0.006, dmax: 0.02, amp: 0.6 });
+      debris(out, r, { t0: 0.07, count: 6, fmin: 420, fmax: 1300, ring: 0.035, amp: 0.4 });
+    }
     return out;
   },
   gravel(r, step) {
-    const dur = step ? 0.16 : 0.3;
-    const out = buf(dur);
-    grains(out, r, { span: step ? 0.09 : 0.2, count: step ? 26 : 70, fmin: 350, fmax: 2400, q: 2, dmin: 0.003, dmax: 0.012, amp: 1 });
-    const body = pink(r, dur);
-    filt(body, 'lp', 500, 0.7);
-    envelope(body, (u) => Math.exp(-u * 7) * Math.min(1, u * 40));
-    mix(out, norm(body), 0.35);
-    return out;
+    const out = buf(step ? 0.22 : 0.4);
+    thump(out, r, 0, 110, 0.06, 0.4);
+    debris(out, r, { t0: 0, count: step ? 9 : 20, fmin: 500, fmax: 2300, ring: 0.009, amp: 0.7 });
+    grains(out, r, { t0: step ? 0.05 : 0.02, span: step ? 0.09 : 0.2, count: step ? 14 : 36, fmin: 400, fmax: 2000, q: 1.6, dmin: 0.005, dmax: 0.014, amp: 0.55 });
+    return rustle(out, r, 0, step ? 0.14 : 0.26, 250, 1500, 0.3, 0.05);
   },
   grass(r, step) {
-    const dur = step ? 0.16 : 0.28;
-    const out = buf(dur);
-    grains(out, r, { span: step ? 0.09 : 0.18, count: step ? 40 : 110, fmin: 1200, fmax: 4800, q: 2.2, dmin: 0.003, dmax: 0.009, amp: 1 });
-    const body = white(r, dur);
-    filt(body, 'hp', 1200, 0.7);
-    filt(body, 'lp', 5000, 0.7);
-    envelope(body, (u) => Math.exp(-u * 6) * Math.min(1, u * 25));
-    mix(out, norm(body), 0.25);
-    return out;
+    const out = buf(step ? 0.24 : 0.36);
+    thump(out, r, 0, 95, 0.06, step ? 0.35 : 0.5);
+    rustle(out, r, 0, step ? 0.1 : 0.2, 500, 3200, 0.55, 0.2);
+    rustle(out, r, step ? 0.07 : 0.1, step ? 0.13 : 0.22, 900, 4200, 0.35, 0.35);
+    return grains(out, r, { t0: 0.01, span: step ? 0.12 : 0.22, count: step ? 9 : 22, fmin: 1000, fmax: 3000, q: 2.5, dmin: 0.004, dmax: 0.01, amp: 0.45 });
   },
   sand(r, step) {
-    const dur = step ? 0.15 : 0.25;
-    const out = pink(r, dur);
-    filt(out, 'hp', 1400, 0.6);
-    filt(out, 'lp', 7000, 0.6);
-    envelope(out, (u) => Math.min(1, u * 12) * Math.pow(1 - u, 2.2));
-    norm(out, 0.6);
-    grains(out, r, { span: dur * 0.6, count: step ? 20 : 45, fmin: 2500, fmax: 8000, q: 1.5, dmin: 0.002, dmax: 0.005, amp: 0.5 });
-    return out;
+    const out = buf(step ? 0.24 : 0.38);
+    thump(out, r, 0, 80, 0.07, 0.35);
+    rustle(out, r, 0, step ? 0.13 : 0.24, 600, 3600, 0.6, 0.25);
+    return rustle(out, r, step ? 0.08 : 0.12, step ? 0.14 : 0.24, 1200, 5200, 0.28, 0.4);
   },
   snow(r, step) {
-    const dur = step ? 0.16 : 0.26;
-    const out = buf(dur);
-    grains(out, r, { span: step ? 0.1 : 0.18, count: step ? 30 : 70, fmin: 900, fmax: 3200, q: 4, dmin: 0.003, dmax: 0.01, amp: 1 });
-    for (let k = 0; k < (step ? 2 : 4); k++) { const f = r.range(700, 1200); chirp(out, r.range(0, dur * 0.5), 0.015, f, f * 1.1, 0.12); }
-    const body = white(r, dur);
-    filt(body, 'lp', 1500, 0.7);
-    envelope(body, (u) => Math.exp(-u * 8) * Math.min(1, u * 30));
-    mix(out, norm(body), 0.2);
-    return out;
+    // neige tassée : craquement grave et serré
+    const out = buf(step ? 0.24 : 0.36), n = step ? 16 : 34;
+    thump(out, r, 0, 85, 0.08, 0.35);
+    for (let k = 0; k < n; k++) grain(out, r, (k / n) * (step ? 0.15 : 0.26) + r.range(0, 0.006), 0.011, 1500 - 500 * (k / n) + r.range(-250, 250), 4, r.range(0.5, 1) * (1 - 0.6 * (k / n)));
+    return rustle(out, r, 0, step ? 0.17 : 0.28, 300, 1700, 0.25, 0.2);
   },
   glass(r, step) {
-    if (step) {
-      const out = buf(0.15);
-      modal(out, strike(r, 0.002), [[r.range(2400, 2800), 0.06, 1], [r.range(4100, 4600), 0.04, 0.6], [r.range(6200, 6800), 0.03, 0.4]]);
-      norm(out);
-      grain(out, r, 0, 0.004, 4000, 1, 0.4);
-      return out;
+    const f = r.range(1500, 1900);
+    if (step) return mix(buf(0.16), hit(r, 0.15, 0.002, 6000, [[f, 0.07, 1], [f * 1.83, 0.045, 0.5], [f * 2.9, 0.03, 0.25]]), 1);
+    const out = buf(0.75);
+    thump(out, r, 0, 170, 0.05, 0.4);
+    rustle(out, r, 0, 0.16, 1500, 6500, 0.55, 0.01);
+    for (let k = 0; k < 13; k++) {
+      const t = 0.01 + Math.pow(r.next(), 1.6) * 0.42, g = r.range(1700, 5200);
+      mix(out, hit(r, 0.2, 0.001, 0, [[g, r.range(0.05, 0.14), 1], [g * r.range(1.4, 1.9), 0.04, 0.35]]), r.range(0.2, 0.45) * (1 - t * 1.4), t);
     }
-    const out = buf(0.7);
-    const crash = white(r, 0.45);
-    filt(crash, 'hp', 2500, 0.7);
-    envelope(crash, (u) => Math.exp(-u * 6));
-    mix(out, norm(crash), 0.55);
-    for (let k = 0; k < 16; k++) {
-      const t = Math.pow(r.next(), 1.8) * 0.3;
-      const f = r.range(2200, 9000);
-      const tmp = buf(0.25);
-      modal(tmp, strike(r, 0.001), [[f, r.range(0.05, 0.18), 1], [f * r.range(1.4, 2.7), 0.05, 0.4]]);
-      mix(out, norm(tmp), r.range(0.15, 0.4) * (1 - t * 1.5), t);
-    }
-    const thud = buf(0.08);
-    chirp(thud, 0, 0.06, 180, 90, 1);
-    mix(out, thud, 0.3);
     return out;
   },
   cloth(r, step) {
-    const dur = step ? 0.14 : 0.22;
-    const out = pink(r, dur);
-    filt(out, 'lp', step ? 700 : 900, 0.7);
-    filt(out, 'hp', 120, 0.7);
-    envelope(out, (u) => Math.min(1, u * 10) * Math.pow(1 - u, 2.5));
-    return out;
+    const out = buf(step ? 0.18 : 0.28);
+    thump(out, r, 0, 75, 0.07, 0.6);
+    return rustle(out, r, 0, step ? 0.14 : 0.24, 150, step ? 900 : 1300, 0.6, 0.2);
   },
   metal(r, step) {
-    const dur = step ? 0.25 : 0.9;
-    const out = buf(dur);
-    const f = r.range(520, 640) * (step ? 1.3 : 1);
-    const t = step ? 0.12 : 0.6;
-    modal(out, strike(r, 0.003), [[f, t, 1], [f * 2.76, t * 0.7, 0.6], [f * 5.4, t * 0.5, 0.4], [f * 8.93, t * 0.35, 0.25], [f * 1.51, t * 0.8, 0.3]]);
-    norm(out);
-    grain(out, r, 0, 0.006, 3000, 1, 0.5);
-    grains(out, r, { span: 0.04, count: step ? 3 : 8, fmin: 1500, fmax: 4000, q: 3, amp: 0.3 });
-    return out;
+    const out = buf(step ? 0.3 : 0.95), f = r.range(390, 460) * (step ? 1.25 : 1), t = step ? 0.13 : 0.65;
+    // deux modes voisins par partiel : léger battement, comme une vraie plaque
+    const modes = [];
+    for (const [k, d, a] of [[1, 1, 1], [1.58, 0.8, 0.5], [2.74, 0.6, 0.45], [4.6, 0.35, 0.22], [6.9, 0.2, 0.1]]) modes.push([f * k, t * d, a], [f * k * 1.006, t * d * 0.9, a * 0.7]);
+    mix(out, hit(r, step ? 0.29 : 0.9, 0.003, 4500, modes), 0.9);
+    return thump(out, r, 0, 140, 0.05, 0.4);
   },
 };
 
@@ -418,7 +412,7 @@ const MAT = {
 const DEF = {};
 for (const m of Object.keys(MAT)) {
   DEF['mat_' + m] = [4, (r) => MAT[m](r, false)];
-  DEF['mat_' + m + '_step'] = [4, (r) => MAT[m](r, true)];
+  DEF['mat_' + m + '_step'] = [6, (r) => MAT[m](r, true)];
 }
 
 Object.assign(DEF, {
@@ -1355,13 +1349,13 @@ function targetFor(name) {
 }
 
 // Adoucit et met au même niveau perçu : passe-bas, aigus atténués selon la dureté,
-// attaques adoucies, gain calculé sur la sonie, crête plafonnée.
+// attaques adoucies, gain calculé sur la sonie, crêtes arrondies.
 function finish(name, chans) {
   const hard = harshness(chans[0]);
   for (const c of chans) {
-    filt(c, 'lp', 8000, 0.6);
-    if (hard > 0.15) {
-      const b = new Biquad('hs', 3000, 0.707, -Math.min(9, 4 + hard * 10));
+    filt(c, 'lp', 10500, 0.6);
+    if (hard > 0.25) {
+      const b = new Biquad('hs', 3000, 0.707, -Math.min(7, 2 + hard * 7));
       for (let i = 0; i < c.length; i++) c[i] = b.p(c[i]);
     }
     fadeEdges(c, 0.0015, 0.012);
@@ -1371,24 +1365,66 @@ function finish(name, chans) {
   let g = Math.pow(10, (targetFor(name) - L) / 20);
   let m = 0;
   for (const c of chans) m = Math.max(m, peak(c));
-  if (m * g > 0.85) g = 0.85 / m;
-  for (const c of chans) for (let i = 0; i < c.length; i++) c[i] *= g;
+  // crêtes arrondies plutôt que tout le son baissé : les pas et les chocs restent audibles
+  if (m * g > 0.85) {
+    g = Math.min(g, 2.2 / m);
+    for (const c of chans) for (let i = 0; i < c.length; i++) c[i] = 0.85 * Math.tanh((c[i] * g) / 0.85);
+  } else for (const c of chans) for (let i = 0; i < c.length; i++) c[i] *= g;
   return chans;
 }
 
-// Renvoie { channels: [Float32Array...], rate }
-export function synth(name, variant) {
+// ---------- mémoire ----------
+// Filtre demi-bande (sinc fenêtré) : une moitié des coefficients est nulle
+const HALF = (() => {
+  const h = [];
+  for (let k = 1; k <= 31; k += 2) h.push([k, (Math.sin(Math.PI * k / 2) / (Math.PI * k)) * (0.42 + 0.5 * Math.cos(Math.PI * k / 32) + 0.08 * Math.cos(TAU * k / 32))]);
+  const sum = 0.5 + 2 * h.reduce((a, [, c]) => a + c, 0);
+  return { mid: 0.5 / sum, h: h.map(([k, c]) => [k, c / sum]) };
+})();
+
+function decimate(c, loop) {
+  const n = c.length, out = new Float32Array(n >> 1);
+  const at = loop ? (i) => c[(i + n) % n] : (i) => (i < 0 || i >= n ? 0 : c[i]);
+  for (let i = 0; i < out.length; i++) {
+    const j = i * 2, inside = j >= 31 && j + 31 < n;
+    let v = c[j] * HALF.mid;
+    for (const [k, h] of HALF.h) v += h * (inside ? c[j - k] + c[j + k] : at(j - k) + at(j + k));
+    out[i] = v;
+  }
+  return out;
+}
+
+// Coupe la queue inaudible, puis passe à 22 kHz les sons qui n'ont presque rien au-dessus de 7,5 kHz
+function compact(chans, loop = false) {
+  if (!loop) {
+    let end = 0;
+    const lim = Math.max(...chans.map(peak)) * 0.002;
+    for (const c of chans) { let i = c.length - 1; while (i > end && Math.abs(c[i]) < lim) i--; end = Math.max(end, i); }
+    end = Math.min(chans[0].length, end + 64);
+    if (end < chans[0].length) chans = chans.map((c) => fadeEdges(c.slice(0, end), 0, 0.004));
+  }
+  let hi = 0, all = 0;
+  for (const c of chans) {
+    const a = new Biquad('hp', 7500, 0.54), b = new Biquad('hp', 7500, 1.31);
+    for (let i = 0; i < c.length; i++) { const v = b.p(a.p(c[i])); hi += v * v; all += c[i] * c[i]; }
+  }
+  if (hi > all * 0.0005) return { channels: chans, rate: RATE };
+  return { channels: chans.map((c) => decimate(c, loop)), rate: RATE / 2 };
+}
+
+// Renvoie { channels: [Float32Array...], rate } ; full = garder 44,1 kHz (outils d'analyse)
+export function synth(name, variant, full = false) {
   const d = DEF[name];
   if (!d) return null;
   const r = new Rand(((hashName(name) * 31 + variant * 977) >>> 0) + 1);
   const res = d[1](r);
-  const chans = Array.isArray(res) ? res : [res];
-  return { channels: finish(name, chans), rate: RATE };
+  const chans = finish(name, Array.isArray(res) ? res : [res]);
+  return full ? { channels: chans, rate: RATE } : compact(chans);
 }
 
 export function synthLoop(name) {
   const r = new Rand(hashName(name) + 11);
-  return { channels: LOOPS[name](r), rate: RATE };
+  return compact(LOOPS[name](r), true);
 }
 
 function hashName(s) {

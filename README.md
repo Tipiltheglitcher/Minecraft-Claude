@@ -113,6 +113,8 @@ Astuce : `/locate fort` et `/locate forteresse` donnent les coordonnées des str
 
 ## Performances
 
+- **Sons plus légers** : une fois calculés, les sons sans aigus passent à 22 kHz, les queues inaudibles sont coupées et la copie de travail est libérée dès que le son est prêt à jouer. Les bruitages occupent environ 22 Mo au lieu de 37 Mo.
+- **Textures peintes par aplats** (5 tons au plus par matière) au lieu d'un grain pixel par pixel : elles scintillent moins au loin. Chaque niveau de détail part vers la carte graphique en un seul envoi.
 - **Calculs en parallèle** : la génération du terrain, l'éclairage interne des chunks, le maillage des sections et la synthèse des sons tournent dans des Web Workers (jusqu'à 4 cœurs). Le fil principal ne fait plus que raccorder la lumière aux bords et envoyer la géométrie à la carte graphique. Les sections voisines du joueur sont remaillées immédiatement pour que poser ou casser un bloc reste instantané. Sans workers (très vieux navigateurs), tout repasse automatiquement sur le fil principal.
 - **Grottes invisibles masquées** : chaque section de 16³ blocs connaît les faces reliées par des blocs non opaques ; un parcours depuis la caméra (comme dans Minecraft) ne dessine que ce qui peut être vu. En surface, le sous-sol n'est plus dessiné, et l'ordre avant → arrière évite de dessiner des pixels cachés.
 - **Mode shader** : la carte d'ombres du terrain est gardée en cache et recalculée seulement quand le soleil bouge assez, quand le joueur change de zone ou quand un chunk proche change ; seules les créatures sont redessinées à chaque image.

@@ -1,5 +1,5 @@
 // Génération procédurale de toutes les textures 16x16 (blocs, objets, particules)
-import { Painter, hex, shade, mix } from './paint.js';
+import { Painter, hex, shade, mix, tone } from './paint.js';
 import { texIndex, tex, hasTex, setTextureIndex } from './texindex.js';
 
 export { texIndex, tex, hasTex, setTextureIndex };
@@ -8,114 +8,131 @@ const T = {}; // textures de blocs
 const IT = {}; // icônes d'objets
 
 // ---------- Helpers ----------
-function cobble(p, base = [122, 122, 122], mortar = [72, 72, 72], seeds = 10) {
-  const pts = [];
-  for (let i = 0; i < seeds; i++) pts.push([p.r() * 16, p.r() * 16, 0.8 + p.r() * 0.35]);
+// Style « gouache » propre au jeu : peu de tons, formes lisibles, lumière venant d'en haut à gauche,
+// ombres froides et lumières chaudes. Les motifs se raccordent sans couture.
+const W = (v) => ((v % 16) + 16) % 16;
+
+// Pierres posées : cellules irrégulières avec arête éclairée en haut à gauche, ombre en bas à droite
+function cobble(p, base = [116, 122, 134], mortar = [62, 64, 78], seeds = 9) {
+  const pts = [], n = Math.round(Math.sqrt(seeds));
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++)
+    pts.push([((i + 0.2 + p.r() * 0.6 + (j % 2) * 0.5) * 16) / n, ((j + 0.2 + p.r() * 0.6) * 16) / n, p.ri(3) - 1]);
+  const id = new Int8Array(256);
   for (let y = 0; y < 16; y++)
     for (let x = 0; x < 16; x++) {
       let d1 = 1e9, d2 = 1e9, best = 0;
-      for (let i = 0; i < pts.length; i++) {
-        for (let ox = -16; ox <= 16; ox += 16)
-          for (let oy = -16; oy <= 16; oy += 16) {
-            const dx = x + 0.5 - pts[i][0] - ox, dy = y + 0.5 - pts[i][1] - oy;
-            const d = Math.sqrt(dx * dx + dy * dy);
-            if (d < d1) { d2 = d1; d1 = d; best = i; } else if (d < d2) d2 = d;
-          }
-      }
-      if (d2 - d1 < 1.1) p.set(x, y, shade(mortar, 0.9 + p.r() * 0.2));
-      else {
-        const f = pts[best][2] * (1.08 - d1 * 0.04);
-        p.set(x, y, shade(base, f * (0.93 + p.r() * 0.14)));
-      }
+      pts.forEach((q, i) => {
+        let dx = Math.abs(x + 0.5 - q[0]) % 16, dy = Math.abs(y + 0.5 - q[1]) % 16;
+        dx = Math.min(dx, 16 - dx); dy = Math.min(dy, 16 - dy);
+        const d = Math.hypot(dx, dy);
+        if (d < d1) { d2 = d1; d1 = d; best = i; } else if (d < d2) d2 = d;
+      });
+      id[y * 16 + x] = d2 - d1 < 1.15 ? -1 : best;
     }
-}
-
-function planks(p, base, dark) {
-  p.noise(base, 0.04);
   for (let y = 0; y < 16; y++)
     for (let x = 0; x < 16; x++) {
-      const streak = Math.sin((x * 0.9 + (y >> 2) * 7) * 1.3) * 0.04;
-      p.set(x, y, shade(p.get(x, y), 1 + streak));
+      const c = id[y * 16 + x];
+      if (c < 0) { p.set(x, y, tone(mortar, p.ri(2), 0.08)); continue; }
+      const lit = id[W(y - 1) * 16 + x] !== c || id[y * 16 + W(x - 1)] !== c;
+      const dark = id[W(y + 1) * 16 + x] !== c || id[y * 16 + W(x + 1)] !== c;
+      p.set(x, y, tone(base, pts[c][2] * 0.6 + (lit ? 1.6 : 0) - (dark ? 1.4 : 0), 0.1));
     }
-  for (let b = 0; b < 4; b++) {
-    p.hline(0, b * 4 + 3, 16, dark);
-    const sx = (b * 7 + 3) % 16;
-    p.vline(sx, b * 4, 3, shade(dark, 1.1));
-  }
 }
 
+// Planches larges de deux hauteurs, veines longues et chevilles
+function planks(p, base, dark) {
+  p.noise(base, 0.07, 0, 0, 16, 16, 2, 8);
+  let y = 0;
+  [5, 6, 5].forEach((h, b) => {
+    const k = [0.4, -0.5, 0.9][b];
+    for (let j = y; j < y + h; j++) for (let x = 0; x < 16; x++) p.set(x, j, tone(p.get(x, j), k, 0.06));
+    p.hline(0, y, 16, tone(base, 1.6, 0.09));
+    p.hline(0, y + h - 1, 16, dark);
+    const sx = [11, 4, 14][b];
+    p.vline(sx, y, h, dark);
+    p.set(W(sx + 2), y + 2, tone(dark, -1, 0.15)); p.set(W(sx - 2), y + 2, tone(dark, -1, 0.15));
+    y += h;
+  });
+}
+
+// Écorce en plaques allongées décalées d'une colonne à l'autre
 function logSide(p, base, dark, light) {
-  for (let x = 0; x < 16; x++) {
-    const col = x % 4 === 0 ? dark : x % 4 === 2 ? light : base;
-    for (let y = 0; y < 16; y++) p.set(x, y, shade(col, 0.9 + p.r() * 0.18));
-  }
-  for (let i = 0; i < 6; i++) {
-    const x = p.ri(16), y = p.ri(16), l = 2 + p.ri(4);
-    p.vline(x, y, l, shade(dark, 0.85));
+  const cols = [0, 3, 7, 10, 13, 16];
+  for (let i = 0; i < 5; i++) {
+    const x0 = cols[i], w = cols[i + 1] - x0, off = p.ri(16), len = 6 + p.ri(3);
+    for (let y = 0; y < 16; y++) {
+      const v = (y + off) % 16, cut = v === 0 || v === len;
+      for (let x = 0; x < w; x++)
+        p.set(x0 + x, y, x === w - 1 || cut ? dark : x === 0 || v === 1 || v === len + 1 ? light : tone(base, p.r() < 0.18 ? -1 : 0, 0.1));
+    }
   }
 }
 
+// Cernes ronds légèrement décentrés, avec une fente
 function logTop(p, ring1, ring2, bark) {
   for (let y = 0; y < 16; y++)
     for (let x = 0; x < 16; x++) {
-      const dx = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
-      if (dx > 6.5) p.set(x, y, shade(bark, 0.9 + p.r() * 0.2));
-      else p.set(x, y, shade(Math.floor(dx) % 2 ? ring1 : ring2, 0.95 + p.r() * 0.1));
+      const e = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      const d = Math.hypot(x - 7, (y - 8) * 1.08);
+      if (e > 6.8) p.set(x, y, tone(bark, (x + y) % 5 === 0 ? -1 : 0, 0.12));
+      else p.set(x, y, d < 1.2 ? tone(ring2, -2) : tone(Math.floor(d * 0.62) % 2 ? ring1 : ring2, y < 5 ? 0.6 : 0, 0.08));
     }
+  p.line(8, 8, 12, 11, tone(ring2, -2.2));
 }
 
+// Feuillage en petites touffes : chaque feuille a un côté clair et une ombre (gris neutre, teinté par biome)
 function leaves(p, dens = 0.22, base = 150) {
+  p.clear();
+  const g = (k) => tone([base, base, base], k, 0.17, 0);
+  const n = Math.round(72 - dens * 90);
+  for (let i = 0; i < n; i++) {
+    const x = p.ri(16), y = p.ri(16), k = (i / n) * 2.2 - 1.6;
+    for (const [dx, dy, dk] of [[0, 0, 1], [1, 0, 0.4], [2, 0, -0.2], [0, 1, 0.2], [1, 1, -0.4], [1, 2, -1]]) p.set(W(x + dx), W(y + dy), g(k + dk));
+  }
+}
+
+// Minerais : gemmes à facettes ou filons selon le matériau
+function ore(p, color, count = 5, stoneBase = null, vein = false) {
+  (stoneBase || T.stone)(p);
+  const spots = [[3, 3], [10, 2], [6, 8], [12, 9], [2, 11], [9, 13]];
+  for (let i = 0; i < count; i++) {
+    const x = spots[i][0] + p.ri(2) - 1, y = spots[i][1] + p.ri(2) - 1;
+    const px = vein
+      ? [[0, 1, 1], [1, 1, 0], [2, 0, 1.4], [3, 0, 0], [1, 2, -1.6], [3, 1, -1.6]]
+      : [[1, 0, 1.8], [0, 1, 1], [1, 1, 0.4], [2, 1, -0.8], [1, 2, -1.8]];
+    for (const [dx, dy] of px) p.set(W(x + dx + 1), W(y + dy + 1), tone(p.get(x + dx + 1, y + dy + 1), -2, 0.14));
+    for (const [dx, dy, k] of px) p.set(W(x + dx), W(y + dy), tone(color, k, 0.17));
+  }
+}
+
+// Bloc de matière précieuse : quatre plaques polies avec un reflet en diagonale
+function mineralBlock(p, base, light, dark) {
   for (let y = 0; y < 16; y++)
     for (let x = 0; x < 16; x++) {
-      if (p.r() < dens) { p.set(x, y, [0, 0, 0, 0]); continue; }
-      const v = base * (0.7 + p.r() * 0.5);
-      p.set(x, y, [v, v, v, 255]);
+      const u = x % 8, v = y % 8, d = (x + y) % 16;
+      p.set(x, y, u === 7 || v === 7 ? dark : u === 0 || v === 0 ? mix(base, light, 0.6) : d === 5 || d === 6 ? light : tone(base, d > 10 ? -0.8 : 0.2, 0.09));
     }
-  // quelques trous groupés
-  for (let i = 0; i < 4; i++) {
-    const x = p.ri(15), y = p.ri(15);
-    p.set(x, y, [0, 0, 0, 0]); p.set(x + 1, y, [0, 0, 0, 0]);
-  }
-}
-
-function ore(p, color, count = 5, stoneBase = null) {
-  if (stoneBase) stoneBase(p); else T.stone(p);
-  const c = hex(color);
-  for (let n = 0; n < count; n++) {
-    const cx = 2 + p.ri(12), cy = 2 + p.ri(12);
-    const size = 2 + p.ri(3);
-    for (let k = 0; k < size; k++) {
-      const x = cx + p.ri(3) - 1, y = cy + p.ri(3) - 1;
-      p.set(x, y, shade(c, 0.9 + p.r() * 0.25));
-      p.set(x + 1, y + 1, shade(c, 0.6));
-    }
-  }
-}
-
-function mineralBlock(p, base, light, dark) {
-  p.noise(base, 0.04);
-  p.bevel(light, dark);
-  p.bevel(shade(light, 0.95), shade(dark, 1.05), 1, 1, 14, 14);
-  for (let i = 0; i < 5; i++) {
-    const x = 3 + p.ri(9), y = 3 + p.ri(9);
-    p.set(x, y, light); p.set(x + 1, y - 1, light);
-  }
 }
 
 function bricksPattern(p, brick, mortar, bw = 8, bh = 4) {
+  const tint = Array.from({ length: 16 }, () => p.r() * 2.4 - 1.2);
   for (let y = 0; y < 16; y++)
     for (let x = 0; x < 16; x++) {
-      const row = Math.floor(y / bh);
-      const off = row % 2 ? bw / 2 : 0;
-      const isM = y % bh === bh - 1 || (x + off) % bw === bw - 1;
-      p.set(x, y, isM ? shade(mortar, 0.9 + p.r() * 0.15) : shade(brick, 0.88 + p.r() * 0.2));
+      const row = Math.floor(y / bh), xx = (x + (row % 2 ? bw / 2 : 0)) % 16;
+      const u = xx % bw, v = y % bh;
+      if (v === bh - 1 || u === bw - 1) { p.set(x, y, tone(mortar, u === 0 ? -1 : 0, 0.08)); continue; }
+      const k = tint[(row * 3 + Math.floor(xx / bw)) % 16];
+      p.set(x, y, tone(brick, k + (v === 0 ? 1.2 : v === bh - 2 ? -0.9 : 0), 0.1));
     }
 }
 
+// Maille tricotée (chevrons)
 function wool(p, c) {
-  p.noise(c, 0.05);
   for (let y = 0; y < 16; y++)
-    for (let x = 0; x < 16; x++) if ((x + y * 3) % 7 === 0) p.set(x, y, shade(p.get(x, y), 0.9));
+    for (let x = 0; x < 16; x++) {
+      const u = x % 4, v = (y + (u < 2 ? u : 3 - u)) % 4;
+      p.set(x, y, tone(c, v === 0 ? 1 : v === 3 ? -1.3 : 0, 0.09));
+    }
 }
 
 function plantStem(p, x, y0, y1, c) {
@@ -124,18 +141,18 @@ function plantStem(p, x, y0, y1, c) {
 
 // ---------- Textures de blocs ----------
 T.stone = (p) => {
-  p.noise([125, 125, 125], 0.07);
-  for (let i = 0; i < 12; i++) {
-    const x = p.ri(16), y = p.ri(16), l = 2 + p.ri(3);
-    for (let k = 0; k < l; k++) p.set((x + k) % 16, y, shade([125, 125, 125], 0.8 + p.r() * 0.08));
+  // strates douces et quelques éclats
+  p.noise([116, 122, 134], 0.075, 0, 0, 16, 16, 3, 6);
+  for (const [x, y, l] of [[1, 4, 5], [9, 7, 4], [4, 12, 6]]) for (let k = 0; k < l; k++) {
+    const yy = y + (k > l / 2 ? 1 : 0);
+    p.set(W(x + k), yy, [103, 107, 121]); p.set(W(x + k), yy + 1, [129, 134, 144]);
   }
-  for (let i = 0; i < 8; i++) p.set(p.ri(16), p.ri(16), [145, 145, 145]);
 };
-T.smooth_stone = (p) => { p.noise([158, 158, 158], 0.03); p.border([120, 120, 120]); };
-T.smooth_stone_slab_side = (p) => { p.noise([158, 158, 158], 0.03); p.border([120, 120, 120]); p.hline(0, 7, 16, [120, 120, 120]); p.hline(0, 8, 16, [120, 120, 120]); };
-T.granite = (p) => { p.noise([149, 103, 85], 0.08); p.speckle([175, 120, 100], 30); p.speckle([110, 70, 60], 20); p.speckle([200, 170, 160], 6); };
-T.diorite = (p) => { p.noise([188, 188, 188], 0.06); p.speckle([230, 230, 230], 30); p.speckle([120, 120, 120], 25); };
-T.andesite = (p) => { p.noise([136, 136, 136], 0.06); p.speckle([160, 160, 160], 30); p.speckle([100, 100, 100], 25, 2); };
+T.smooth_stone = (p) => { p.noise([156, 160, 170], 0.03); p.border([116, 118, 134]); };
+T.smooth_stone_slab_side = (p) => { p.noise([156, 160, 170], 0.03); p.border([116, 118, 134]); p.hline(0, 7, 16, [116, 118, 134]); p.hline(0, 8, 16, [116, 118, 134]); };
+T.granite = (p) => { p.noise([158, 104, 96], 0.1, 0, 0, 16, 16, 5); p.speckle([198, 146, 128], 14); p.speckle([104, 66, 74], 12); };
+T.diorite = (p) => { p.noise([190, 190, 196], 0.07, 0, 0, 16, 16, 5); p.speckle([122, 124, 142], 10, 2); p.speckle([226, 224, 220], 12); };
+T.andesite = (p) => { p.noise([126, 134, 134], 0.09, 0, 0, 16, 16, 6, 3); p.speckle([160, 168, 162], 12); };
 T.cobblestone = (p) => cobble(p);
 T.mossy_cobblestone = (p) => {
   cobble(p);
@@ -146,68 +163,68 @@ T.mossy_cobblestone = (p) => {
   p.blobs([70, 105, 45], 6, 3, 6, 0);
 };
 T.dirt = (p) => {
-  p.noise([134, 96, 67], 0.1);
-  p.speckle([105, 75, 50], 25);
-  p.speckle([155, 115, 85], 12);
+  p.noise([124, 86, 70], 0.11, 0, 0, 16, 16, 5);
+  // mottes et petits cailloux
+  for (let i = 0; i < 6; i++) { const x = p.ri(16), y = p.ri(16); p.set(x, y, [168, 128, 100]); p.set(W(x + 1), y, [148, 108, 84]); p.set(W(x + 1), W(y + 1), [84, 56, 56]); p.set(x, W(y + 1), [92, 62, 58]); }
 };
 T.grass_top = (p) => {
-  p.noise([150, 150, 150], 0.13);
-  p.speckle([120, 120, 120], 30);
-  p.speckle([175, 175, 175], 15);
-};
-function grassSide(p, green, snowy) {
-  T.dirt(p);
-  for (let x = 0; x < 16; x++) {
-    const h = 3 + (p.r() < 0.5 ? 1 : 0) + (p.r() < 0.25 ? 1 : 0) - (p.r() < 0.2 ? 1 : 0);
-    for (let y = 0; y < h; y++) p.set(x, y, shade(green, 0.85 + p.r() * 0.25));
+  // brins couchés en touffes (gris neutre, teinté par biome)
+  p.noise([146, 146, 146], 0.08, 0, 0, 16, 16, 4, 4, 0);
+  for (let i = 0; i < 20; i++) {
+    const x = p.ri(16), y = p.ri(16), d = p.r() < 0.5 ? 1 : -1;
+    p.set(x, y, [186, 186, 186]); p.set(W(x + d), W(y + 1), [164, 164, 164]); p.set(W(x + d), W(y + 2), [112, 112, 112]);
   }
-  if (!snowy) for (let i = 0; i < 4; i++) p.set(p.ri(16), 4 + p.ri(2), shade(green, 0.8));
+};
+function grassSide(p, green) {
+  T.dirt(p);
+  // frange de longueur irrégulière, claire en haut, avec une ombre portée sur la terre
+  const len = [4, 5, 3, 3, 6, 4, 3, 5, 7, 4, 3, 4, 6, 5, 3, 3];
+  for (let x = 0; x < 16; x++) {
+    for (let y = 0; y < len[x]; y++) p.set(x, y, tone(green, y === 0 ? 1.4 : y === len[x] - 1 ? -1.3 : (x + y) % 3 === 0 ? 0.7 : 0, 0.11));
+    p.set(x, len[x], tone(p.get(x, len[x]), -2, 0.13));
+  }
 }
 T.grass_side = (p) => grassSide(p, [98, 145, 57]);
-T.grass_side_snowy = (p) => grassSide(p, [240, 248, 250], true);
-T.sand = (p) => { p.noise([219, 207, 163], 0.05); p.speckle([200, 185, 140], 20); p.speckle([235, 225, 190], 10); };
+T.grass_side_snowy = (p) => grassSide(p, [232, 240, 248]);
+T.sand = (p) => {
+  p.noise([224, 198, 154], 0.035);
+  // rides de vent
+  for (let x = 0; x < 16; x++) for (const y0 of [2, 7, 13]) {
+    const y = W(y0 + Math.round(Math.sin((x / 16) * Math.PI * 2 + y0) * 1.4));
+    p.set(x, y, [240, 218, 178]); p.set(x, W(y + 1), [204, 174, 136]);
+  }
+};
 T.gravel = (p) => {
-  p.noise([130, 124, 122], 0.08);
-  for (let i = 0; i < 28; i++) {
-    const c = p.pick ? null : null;
-    void c;
-    const cols = [[100, 94, 92], [165, 160, 158], [120, 105, 100], [145, 140, 138]];
-    const col = cols[p.ri(4)];
-    const x = p.ri(16), y = p.ri(16), s = 1 + p.ri(2);
-    p.rect(x, y, s, s, shade(col, 0.9 + p.r() * 0.2));
-    p.set(x + s, y + s, [80, 76, 75]);
+  p.noise([124, 117, 122], 0.12, 0, 0, 16, 16, 6);
+  // galets ronds de tailles variées, posés sans grille
+  for (let i = 0; i < 15; i++) {
+    const x = p.ri(16), y = p.ri(16), c = [[156, 144, 140], [112, 108, 124], [138, 122, 120]][i % 3], w = 2 + (i % 2);
+    for (let a = 0; a < w; a++) { p.set(W(x + a), y, tone(c, 1.2)); p.set(W(x + a), W(y + 1), c); p.set(W(x + a), W(y + 2), [80, 74, 88]); }
   }
 };
-T.bedrock = (p) => {
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-    const v = p.r() < 0.5 ? 40 + p.r() * 30 : 85 + p.r() * 40;
-    p.set(x, y, [v, v, v]);
-  }
-};
-T.oak_log = (p) => logSide(p, [102, 81, 49], [74, 58, 34], [120, 96, 60]);
-T.oak_log_top = (p) => logTop(p, [176, 142, 88], [153, 122, 73], [102, 81, 49]);
-T.oak_planks = (p) => planks(p, [162, 130, 78], [117, 92, 55]);
+T.bedrock = (p) => { p.noise([62, 60, 72], 0.3, 0, 0, 16, 16, 6); p.speckle([112, 110, 124], 8, 2); };
+T.oak_log = (p) => logSide(p, [112, 78, 62], [70, 48, 48], [142, 104, 78]);
+T.oak_log_top = (p) => logTop(p, [206, 152, 98], [176, 120, 78], [112, 78, 62]);
+T.oak_planks = (p) => planks(p, [182, 126, 80], [116, 72, 56]);
 T.oak_leaves = (p) => leaves(p, 0.2, 150);
 T.birch_log = (p) => {
-  p.noise([216, 215, 210], 0.04);
-  for (let i = 0; i < 9; i++) {
-    const x = p.ri(16), y = p.ri(16), l = 2 + p.ri(4);
-    p.hline(x, y, l, [40, 40, 36]);
-    if (p.r() < 0.5) p.hline(x + 1, y + 1, l - 1, [80, 80, 70]);
+  p.noise([222, 214, 202], 0.05, 0, 0, 16, 16, 2, 6);
+  for (const [x, y, l] of [[1, 2, 4], [9, 4, 5], [4, 8, 3], [12, 10, 4], [1, 13, 5]]) for (let k = 0; k < l; k++) {
+    p.set(W(x + k), y, [74, 62, 70]); if (k && k < l - 1) p.set(W(x + k), y + 1, [130, 114, 112]);
   }
 };
 T.birch_log_top = (p) => logTop(p, [205, 187, 130], [190, 170, 115], [216, 215, 210]);
-T.birch_planks = (p) => planks(p, [196, 178, 123], [150, 132, 88]);
+T.birch_planks = (p) => planks(p, [222, 188, 142], [162, 124, 96]);
 T.birch_leaves = (p) => leaves(p, 0.2, 150);
 T.spruce_log = (p) => logSide(p, [58, 37, 16], [40, 26, 10], [75, 52, 28]);
 T.spruce_log_top = (p) => logTop(p, [120, 90, 55], [100, 74, 44], [58, 37, 16]);
-T.spruce_planks = (p) => planks(p, [115, 85, 52], [80, 58, 34]);
+T.spruce_planks = (p) => planks(p, [128, 84, 66], [78, 48, 46]);
 T.spruce_leaves = (p) => leaves(p, 0.12, 130);
-T.coal_ore = (p) => ore(p, [30, 30, 30], 6);
-T.iron_ore = (p) => ore(p, [216, 175, 147], 5);
-T.gold_ore = (p) => ore(p, [252, 238, 75], 5);
+T.coal_ore = (p) => ore(p, [44, 42, 54], 6, null, true);
+T.iron_ore = (p) => ore(p, [214, 160, 128], 5, null, true);
+T.gold_ore = (p) => ore(p, [246, 196, 66], 5, null, true);
 T.diamond_ore = (p) => ore(p, [93, 236, 245], 5);
-T.redstone_ore = (p) => ore(p, [220, 0, 0], 6);
+T.redstone_ore = (p) => ore(p, [214, 48, 62], 6);
 T.lapis_ore = (p) => ore(p, [31, 64, 180], 6);
 T.emerald_ore = (p) => ore(p, [23, 221, 98], 4);
 T.nether_quartz_ore = (p) => ore(p, [235, 230, 222], 6, T.netherrack);
@@ -233,19 +250,20 @@ T.red_wool = (p) => wool(p, [161, 39, 34]);
 T.yellow_wool = (p) => wool(p, [248, 197, 39]);
 T.green_wool = (p) => wool(p, [84, 109, 27]);
 T.black_wool = (p) => wool(p, [25, 25, 30]);
-function flowerTex(p, petal, center, stemH = 7) {
+// Fleur : tige courbe, deux feuilles, corolle propre à chaque espèce
+function flowerTex(p, petal, center, shape, h = 8) {
   p.clear();
-  plantStem(p, 7, 16 - stemH, 15, [60, 130, 40]);
-  p.set(6, 13, [70, 140, 45]); p.set(8, 11, [70, 140, 45]); p.set(5, 12, [60, 125, 40]); p.set(9, 10, [60, 125, 40]);
-  const cy = 16 - stemH - 2;
-  p.rect(6, cy - 1, 3, 3, petal);
-  p.set(7, cy - 2, petal); p.set(7, cy + 2, petal); p.set(5, cy, petal); p.set(9, cy, petal);
-  p.set(7, cy, center);
+  for (let i = 0; i < h; i++) p.set(i < 3 ? 8 : 7, 15 - i, tone([72, 132, 74], i % 3 ? 0 : 1, 0.12));
+  for (const [x, y, k] of [[6, 13, 1], [5, 12, 1.5], [9, 12, 0], [10, 11, 1], [10, 12, -1]]) p.set(x, y, tone([72, 132, 74], k, 0.12));
+  shape.forEach((row, y) => [...row].forEach((c, x) => {
+    if (c === 'o') p.set(4 + x, 15 - h - 4 + y, center);
+    else if (c !== '.') p.set(4 + x, 15 - h - 4 + y, tone(petal, c === 'l' ? 1.5 : c === 'd' ? -1.6 : 0, 0.13));
+  }));
 }
-T.dandelion = (p) => { flowerTex(p, [245, 220, 40], [230, 170, 20], 6); };
-T.poppy = (p) => { flowerTex(p, [210, 30, 30], [40, 20, 10], 7); p.set(6, 7, [170, 20, 20]); };
-T.cornflower = (p) => { flowerTex(p, [80, 110, 230], [200, 200, 255], 7); };
-T.oxeye_daisy = (p) => { flowerTex(p, [240, 240, 240], [240, 200, 40], 7); };
+T.dandelion = (p) => flowerTex(p, [248, 202, 70], [222, 138, 40], ['..l.l..', '.lpplp.', 'lpooopd', '.ppopd.', '..ddd..'], 6);
+T.poppy = (p) => flowerTex(p, [222, 66, 62], [58, 34, 54], ['.ll.pp.', 'lpppppd', 'lpooppd', '.ppppd.', '..ddd..'], 8);
+T.cornflower = (p) => flowerTex(p, [98, 116, 226], [222, 204, 250], ['l..l..p', '.lp.pp.', '..poo..', '.pp.pd.', 'd..d..d'], 8);
+T.oxeye_daisy = (p) => flowerTex(p, [240, 236, 232], [240, 178, 60], ['.l.l.p.', 'l.lpp.p', '.looop.', 'p.ppd.d', '.d.d.d.'], 8);
 T.brown_mushroom = (p) => {
   p.clear();
   p.rect(7, 10, 2, 6, [210, 200, 180]);
@@ -259,35 +277,25 @@ T.red_mushroom = (p) => {
 };
 function sapling(p, leaf) {
   p.clear();
-  plantStem(p, 7, 9, 15, [95, 70, 40]);
-  plantStem(p, 8, 11, 15, [85, 62, 35]);
-  for (let i = 0; i < 26; i++) {
-    const x = 3 + p.ri(10), y = 2 + p.ri(9);
-    if (Math.hypot(x - 7.5, y - 6) < 5) p.set(x, y, shade(leaf, 0.8 + p.r() * 0.4));
-  }
+  for (let y = 8; y < 16; y++) p.set(y > 12 ? 8 : 7, y, tone([128, 86, 66], y % 3 ? 0 : -1.4, 0.12));
+  p.line(8, 11, 11, 8, [104, 66, 56]);
+  for (const [x, y, r] of [[7.5, 5.5, 3.6], [11.5, 7.5, 2.2], [4.5, 8, 2]])
+    p.circle(x, y, r, (px, py) => tone(leaf, (px + py * 2 < x + y * 2 ? 1.2 : -0.9) + ((px * 3 + py) % 4 === 0 ? 0.8 : 0), 0.14));
 }
 T.oak_sapling = (p) => sapling(p, [70, 120, 40]);
 T.birch_sapling = (p) => sapling(p, [110, 150, 70]);
 T.spruce_sapling = (p) => sapling(p, [50, 85, 50]);
 T.short_grass = (p) => {
+  // touffe en éventail, brins clairs devant (gris neutre, teinté par biome)
   p.clear();
-  for (let i = 0; i < 9; i++) {
-    const x = 1 + p.ri(14), h = 5 + p.ri(9);
-    for (let y = 16 - h; y < 16; y++) {
-      const v = 120 + p.r() * 60;
-      p.set(x + (y < 8 && p.r() < 0.3 ? (p.r() < 0.5 ? -1 : 1) : 0), y, [v, v, v]);
-    }
-  }
+  for (const [x0, x1, h, k] of [[6, 1, 8, -1.5], [9, 14, 9, -1.5], [7, 4, 12, -0.5], [9, 11, 13, -0.3], [5, 3, 5, 0.6], [8, 8, 10, 0.8], [10, 13, 5, 0.8]])
+    for (let i = 0; i <= h; i++) { const t = i / h; p.set(Math.round(x0 + (x1 - x0) * t * t), 15 - i, tone([148, 148, 148], k + t, 0.13, 0)); }
 };
 T.fern = (p) => {
   p.clear();
-  for (let i = 0; i < 4; i++) {
-    const x = 3 + i * 3;
-    for (let y = 4 + p.ri(3); y < 16; y++) {
-      const v = 110 + p.r() * 50;
-      p.set(x, y, [v, v, v]);
-      if (y % 2 === 0) { p.set(x - 1, y, [v * 0.9, v * 0.9, v * 0.9]); p.set(x + 1, y - 1, [v, v, v]); }
-    }
+  for (const [side, h] of [[-1, 9], [1, 10], [0, 13]]) for (let i = 0; i <= h; i++) {
+    const t = i / h, x = Math.round(7.5 + side * 5 * t * t), y = 15 - i, w = i < 3 ? 0 : Math.round((1 - t) * 2.4);
+    for (let d = -w; d <= w; d++) if (i % 2 === 0 || d === 0) p.set(x + d, y + (d ? 1 : 0), tone([140, 140, 140], d < 0 ? 1.2 : d ? -1 : 0, 0.14, 0));
   }
 };
 T.dead_bush = (p) => {
@@ -341,24 +349,21 @@ T.lapis_block = (p) => mineralBlock(p, [38, 70, 160], [90, 130, 220], [20, 40, 1
 T.coal_block = (p) => mineralBlock(p, [22, 22, 22], [60, 60, 60], [8, 8, 8]);
 T.redstone_block = (p) => mineralBlock(p, [175, 25, 10], [230, 70, 50], [120, 10, 5]);
 T.bricks = (p) => bricksPattern(p, [150, 74, 58], [185, 175, 165]);
+// Explosif : caisse ambrée cerclée de métal, avec une étincelle
 T.tnt_side = (p) => {
-  p.noise([219, 68, 26], 0.05);
-  for (let x = 1; x < 16; x += 4) p.vline(x, 0, 16, [180, 50, 20]);
-  p.rectNoise(0, 5, 16, 6, [230, 230, 225], 0.03);
-  const L = ['.XXX.X..X.XXX.', '..X..XX.X..X..', '..X..X.XX..X..', '..X..X..X..X..'];
-  void L;
-  const txt = [
-    'XXX.X..X.XXX',
-    '.X..XX.X..X.',
-    '.X..X.XX..X.',
-    '.X..X..X..X.',
-  ];
-  for (let y = 0; y < 4; y++) for (let x = 0; x < 12; x++) if (txt[y][x] === 'X') p.set(2 + x, 6 + y, [30, 30, 30]);
+  planks(p, [226, 142, 66], [140, 70, 52]);
+  for (const y of [2, 12]) { p.hline(0, y, 16, [92, 92, 116]); p.hline(0, y + 1, 16, [54, 52, 74]); for (const x of [2, 8, 13]) p.set(x, y, [170, 172, 190]); }
+  p.circle(8, 8, 3.6, [64, 44, 62]);
+  p.ascii(['..w..', '.ywy.', 'wwwww', '.ywy.', '..w..'], { w: [255, 238, 170], y: [252, 176, 72] }, 5, 5);
 };
-T.tnt_top = (p) => { p.noise([200, 70, 40], 0.05); p.border([150, 50, 25]); p.circle(8, 8, 2.5, [70, 70, 70]); p.set(8, 7, [40, 40, 40]); };
-T.tnt_bottom = (p) => { p.noise([190, 60, 30], 0.05); p.border([150, 50, 25]); };
+T.tnt_top = (p) => {
+  planks(p, [226, 142, 66], [140, 70, 52]);
+  p.border([92, 92, 116]); p.circle(8, 8, 3, [64, 44, 62]);
+  p.line(7, 8, 10, 5, [232, 220, 190]); p.set(11, 4, [255, 176, 72]);
+};
+T.tnt_bottom = (p) => { planks(p, [196, 112, 60], [120, 60, 50]); p.border([92, 92, 116]); };
 T.bookshelf = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   const cols = [[160, 40, 40], [40, 60, 160], [50, 120, 50], [130, 90, 50], [200, 170, 60], [110, 50, 130], [60, 110, 120]];
   for (const row of [1, 9]) {
     p.rect(0, row, 16, 6, [60, 45, 25]);
@@ -371,12 +376,12 @@ T.bookshelf = (p) => {
       x += w + (p.r() < 0.2 ? 1 : 0);
     }
   }
-  p.hline(0, 0, 16, [117, 92, 55]); p.hline(0, 7, 16, [117, 92, 55]); p.hline(0, 8, 16, [162, 130, 78]); p.hline(0, 15, 16, [117, 92, 55]);
+  p.hline(0, 0, 16, [116, 72, 56]); p.hline(0, 7, 16, [116, 72, 56]); p.hline(0, 8, 16, [182, 126, 80]); p.hline(0, 15, 16, [116, 72, 56]);
 };
 T.obsidian = (p) => {
-  p.noise([22, 18, 32], 0.15);
-  p.speckle([55, 35, 85], 20);
-  p.speckle([85, 65, 120], 8);
+  p.noise([34, 28, 52], 0.22, 0, 0, 16, 16, 4);
+  // éclats de verre volcanique
+  for (const [x, y] of [[2, 3], [10, 1], [6, 9], [13, 11]]) { p.line(x, y + 2, x + 2, y, [104, 88, 152]); p.set(x + 2, y + 1, [66, 52, 104]); p.set(x + 1, y + 2, [66, 52, 104]); }
 };
 T.crying_obsidian = (p) => {
   T.obsidian(p);
@@ -413,35 +418,36 @@ function chestTex(p, wood, dark, latch, front, top) {
   if (!top) p.hline(0, 5, 16, dark);
   if (front) { p.rect(7, 4, 2, 4, latch); p.set(7, 4, shade(latch, 1.2)); }
 }
-T.chest_side = (p) => chestTex(p, [160, 110, 50], [70, 45, 20]);
-T.chest_front = (p) => chestTex(p, [160, 110, 50], [70, 45, 20], [210, 210, 210], true);
-T.chest_top = (p) => chestTex(p, [165, 115, 55], [70, 45, 20], null, false, true);
+T.chest_side = (p) => chestTex(p, [168, 100, 78], [84, 46, 56]);
+T.chest_front = (p) => chestTex(p, [168, 100, 78], [84, 46, 56], [246, 196, 96], true);
+T.chest_top = (p) => chestTex(p, [168, 100, 78], [84, 46, 56], null, false, true);
 T.ender_chest_side = (p) => chestTex(p, [25, 45, 45], [10, 20, 20]);
 T.ender_chest_front = (p) => chestTex(p, [25, 45, 45], [10, 20, 20], [60, 180, 150], true);
 T.ender_chest_top = (p) => chestTex(p, [25, 45, 45], [10, 20, 20], null, false, true);
 T.crafting_table_top = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   p.border([90, 65, 35]);
   p.rect(2, 2, 12, 12, [140, 105, 60]);
   for (let i = 2; i < 14; i += 4) { p.hline(2, i, 12, [95, 70, 40]); p.vline(i, 2, 12, [95, 70, 40]); }
   p.hline(2, 13, 12, [95, 70, 40]); p.vline(13, 2, 12, [95, 70, 40]);
 };
 T.crafting_table_side = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   p.rect(0, 0, 16, 3, [120, 85, 50]); p.hline(0, 3, 16, [80, 60, 35]);
-  // scie
-  p.rect(3, 6, 6, 2, [180, 180, 180]); p.rect(9, 6, 2, 3, [110, 80, 40]);
-  // marteau
-  p.rect(11, 9, 3, 2, [140, 140, 140]); p.vline(12, 11, 4, [110, 80, 40]);
+  // tiroir à bouton de laiton
+  p.rect(3, 6, 10, 7, [150, 98, 66]); p.border([88, 54, 48], 3, 6, 10, 7); p.rect(7, 9, 2, 1, [246, 196, 96]);
 };
 T.crafting_table_front = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   p.rect(0, 0, 16, 3, [120, 85, 50]); p.hline(0, 3, 16, [80, 60, 35]);
-  p.rect(3, 6, 2, 8, [110, 80, 40]); p.rect(2, 5, 4, 2, [150, 150, 150]);
-  p.rect(10, 6, 2, 8, [110, 80, 40]); p.rect(9, 5, 4, 1, [170, 170, 170]); p.set(12, 6, [170, 170, 170]);
+  // étagère : pot, bobine et équerre
+  p.rect(2, 5, 12, 9, [88, 54, 48]); p.hline(2, 13, 12, [214, 156, 104]);
+  p.rect(3, 9, 3, 4, [96, 140, 160]); p.hline(3, 9, 3, [160, 200, 208]);
+  p.rect(7, 10, 2, 3, [214, 84, 74]); p.hline(7, 9, 2, [232, 204, 160]);
+  p.vline(11, 7, 6, [226, 214, 190]); p.hline(11, 12, 3, [226, 214, 190]);
 };
-T.furnace_side = (p) => { p.noise([118, 118, 118], 0.06); p.border([90, 90, 90]); p.hline(0, 0, 16, [140, 140, 140]); };
-T.furnace_top = (p) => { p.noise([110, 110, 110], 0.05); p.border([85, 85, 85]); };
+T.furnace_side = (p) => { cobble(p, [122, 122, 136], [74, 72, 88], 9); p.border([84, 82, 100]); p.hline(0, 0, 16, [150, 152, 164]); };
+T.furnace_top = (p) => { p.noise([116, 118, 132], 0.06); p.border([84, 82, 100]); };
 T.furnace_front = (p) => {
   T.furnace_side(p);
   p.rect(3, 2, 10, 3, [70, 70, 70]); p.rect(4, 3, 8, 1, [40, 40, 40]);
@@ -457,19 +463,19 @@ T.furnace_front_on = (p) => {
 T.farmland = (p) => { p.noise([120, 85, 55], 0.08); for (let y = 1; y < 16; y += 4) p.hline(0, y, 16, [90, 62, 40]); p.border([100, 70, 45]); };
 T.farmland_moist = (p) => { p.noise([70, 45, 28], 0.08); for (let y = 1; y < 16; y += 4) p.hline(0, y, 16, [50, 32, 20]); p.border([60, 40, 25]); };
 T.door_top = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   p.border([100, 75, 40]);
   p.rect(3, 3, 4, 5, [0, 0, 0, 0]); p.rect(9, 3, 4, 5, [0, 0, 0, 0]);
   p.vline(8, 2, 7, [100, 75, 40]);
 };
 T.door_bottom = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   p.border([100, 75, 40]);
   p.border([130, 100, 60], 3, 2, 10, 11);
   p.set(12, 1, [60, 60, 60]); p.set(12, 2, [60, 60, 60]);
 };
 T.trapdoor = (p) => {
-  planks(p, [162, 130, 78], [117, 92, 55]);
+  planks(p, [182, 126, 80], [116, 72, 56]);
   p.border([100, 75, 40]);
   p.rect(3, 3, 3, 3, [0, 0, 0, 0]); p.rect(10, 3, 3, 3, [0, 0, 0, 0]); p.rect(3, 10, 3, 3, [0, 0, 0, 0]); p.rect(10, 10, 3, 3, [0, 0, 0, 0]);
 };
@@ -479,7 +485,7 @@ T.ladder = (p) => {
   p.rect(2, 0, 2, 16, c); p.rect(12, 0, 2, 16, c); p.vline(3, 0, 16, d); p.vline(13, 0, 16, d);
   for (let y = 1; y < 16; y += 4) { p.rect(2, y, 12, 2, c); p.hline(2, y + 1, 12, d); }
 };
-T.snow = (p) => { p.noise([242, 250, 250], 0.02); p.speckle([220, 235, 245], 12); };
+T.snow = (p) => { p.noise([234, 240, 248], 0.025); p.speckle([255, 255, 255], 6); };
 T.snow_block = T.snow;
 T.ice = (p) => {
   p.fill([150, 185, 250, 180]);
@@ -494,21 +500,19 @@ T.cactus_side = (p) => {
 T.cactus_top = (p) => { p.noise([100, 145, 50], 0.06); p.border([70, 105, 35]); p.border([85, 125, 42], 3, 3, 10, 10); p.set(7, 7, [60, 90, 30]); };
 T.cactus_bottom = (p) => { p.noise([150, 170, 100], 0.05); p.border([70, 105, 35]); };
 T.clay = (p) => { p.noise([160, 166, 179], 0.05); p.speckle([140, 146, 160], 15); };
-T.pumpkin_side = (p) => { p.noise([227, 144, 29], 0.06); for (const x of [0, 5, 10, 15]) p.vline(x, 0, 16, [190, 110, 15]); };
+T.pumpkin_side = (p) => { p.noise([232, 138, 58], 0.06); for (const x of [0, 5, 10]) { p.vline(x, 0, 16, [172, 82, 52]); p.vline(x + 1, 0, 16, [248, 172, 90]); } };
 T.pumpkin_top = (p) => { p.noise([220, 140, 30], 0.06); p.border([190, 110, 15]); p.rect(7, 7, 2, 2, [100, 80, 30]); };
+// Citrouille sculptée : clin d'œil et sourire en croissant
 function pumpkinFace(p, glow) {
   T.pumpkin_side(p);
-  const c = glow ? [255, 220, 80] : [45, 25, 5];
-  p.rect(3, 4, 3, 3, c); p.rect(10, 4, 3, 3, c);
-  p.rect(3, 10, 10, 2, c); p.rect(4, 12, 8, 1, c); p.set(5, 9, c); p.set(10, 9, c);
-  if (glow) { p.set(4, 5, [255, 250, 180]); p.set(11, 5, [255, 250, 180]); }
+  const c = glow ? [255, 226, 120] : [74, 36, 40], e = glow ? [255, 176, 60] : [48, 22, 34];
+  p.ascii(['..........cc', '.cc......c..', 'cccc....c...', 'cccc.....ccc', '.cc.........', '............', 'c..........c', 'cc........cc', '.cccccccccc.', '..eccccccce.', '....eeee....'], { c, e }, 2, 3);
 }
 T.pumpkin_face = (p) => pumpkinFace(p, false);
 T.jack_o_lantern = (p) => pumpkinFace(p, true);
 T.netherrack = (p) => {
-  p.noise([111, 54, 52], 0.14);
-  p.speckle([80, 32, 32], 30);
-  p.speckle([140, 75, 70], 12);
+  p.noise([122, 48, 62], 0.15, 0, 0, 16, 16, 5, 3);
+  for (let i = 0; i < 6; i++) { const x = p.ri(16), y = p.ri(16); p.set(x, y, [168, 82, 80]); p.set(W(x + 1), y, [168, 82, 80]); p.set(W(x + 1), W(y + 1), [70, 24, 46]); p.set(W(x + 2), W(y + 1), [70, 24, 46]); }
 };
 T.soul_sand = (p) => {
   p.noise([84, 64, 51], 0.1);
@@ -529,11 +533,7 @@ T.nether_portal = (p) => {
     }
 };
 T.stone_bricks = (p) => {
-  p.noise([122, 122, 122], 0.05);
-  const m = [85, 85, 85], l = [150, 150, 150];
-  p.hline(0, 7, 16, m); p.hline(0, 15, 16, m);
-  p.vline(7, 0, 7, m); p.vline(15, 8, 7, m);
-  p.hline(0, 0, 7, l); p.hline(8, 0, 7, l); p.hline(0, 8, 15, l);
+  bricksPattern(p, [118, 124, 136], [72, 74, 90], 8, 8);
 };
 T.mossy_stone_bricks = (p) => {
   T.stone_bricks(p);
@@ -561,9 +561,8 @@ T.enchanting_table_side = (p) => {
 };
 T.enchanting_table_bottom = (p) => T.obsidian(p);
 T.end_stone = (p) => {
-  p.noise([219, 222, 158], 0.05);
-  p.speckle([190, 192, 130], 25);
-  for (let i = 0; i < 5; i++) { const x = p.ri(15), y = p.ri(15); p.set(x, y, [170, 170, 115]); p.set(x + 1, y, [200, 200, 140]); }
+  p.noise([208, 210, 176], 0.07, 0, 0, 16, 16, 5);
+  for (const [x, y] of [[3, 3], [11, 6], [5, 11]]) { p.circle(x, y, 1.8, [168, 172, 158]); p.set(x, y + 1, [232, 232, 198]); }
 };
 T.end_portal_frame_top = (p) => {
   p.noise([70, 105, 90], 0.08);
@@ -655,19 +654,19 @@ T.lantern = (p) => {
 T.brewing_stand_rod = (p) => { p.clear(); p.rect(7, 2, 2, 14, [200, 180, 80]); };
 T.brewing_stand_base = (p) => { p.noise([100, 100, 100], 0.05); p.border([70, 70, 70]); };
 T.water_still = (p) => {
-  for (let y = 0; y < 16; y++)
-    for (let x = 0; x < 16; x++) {
-      const v = 190 + Math.sin((x + y * 0.5) * 0.8) * 18 + p.r() * 14;
-      p.set(x, y, [v, v, v, 185]);
-    }
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const a = (x / 16) * Math.PI * 2, b = (y / 16) * Math.PI * 2;
+    const v = Math.sin(b * 2 + Math.sin(a) * 1.6) + 0.5 * Math.sin(a * 2 - b);
+    const g = v > 1.15 ? 232 : v > 0.3 ? 206 : v > -0.7 ? 190 : 176;
+    p.set(x, y, [g, g, g, 185]);
+  }
 };
 T.lava_still = (p) => {
-  for (let y = 0; y < 16; y++)
-    for (let x = 0; x < 16; x++) {
-      const v = Math.sin(x * 0.7 + Math.cos(y * 0.5) * 2) * 0.5 + 0.5;
-      p.set(x, y, mix([200, 70, 10], [255, 180, 40], v * 0.8 + p.r() * 0.2));
-    }
-  p.speckle([255, 230, 120], 8);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const a = (x / 16) * Math.PI * 2, b = (y / 16) * Math.PI * 2;
+    const v = Math.sin(a + Math.sin(b) * 1.8) + Math.sin(b * 2 + Math.cos(a) * 1.3) * 0.7;
+    p.set(x, y, v > 1.1 ? [255, 236, 140] : v > 0.4 ? [255, 176, 62] : v > -0.5 ? [240, 112, 40] : [188, 58, 44]);
+  }
 };
 
 // Fissures (10 étapes)
