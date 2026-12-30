@@ -63,7 +63,7 @@ await step('inventaire au clavier (E)', async () => {
   await page.keyboard.press('KeyE');
   await page.waitForTimeout(300);
 });
-await step('Échap dans l\'inventaire et la table de craft met le jeu en pause', async () => {
+await step('Échap dans l\'inventaire et la table de craft ferme la fenêtre et revient au jeu', async () => {
   for (const open of ['KeyE', 'craft']) {
     if (open === 'KeyE') await page.keyboard.press('KeyE');
     else await page.evaluate(() => window.game.ui.openCrafting());
@@ -71,19 +71,18 @@ await step('Échap dans l\'inventaire et la table de craft met le jeu en pause',
     if (!(await page.evaluate(() => !!window.game.ui.screen))) throw new Error('écran non ouvert (' + open + ')');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
-    const st = await page.evaluate(() => ({ screen: !!window.game.ui.screen, paused: window.game.paused, pause: !!(window.game.ui.menu && window.game.ui.menu.isPause) }));
-    if (st.screen || !st.paused || !st.pause) throw new Error(JSON.stringify(st));
-    await click('Reprendre la partie');
+    const st = await page.evaluate(() => ({ screen: !!window.game.ui.screen, paused: window.game.paused, menu: !!window.game.ui.menu }));
+    if (st.screen || st.paused || st.menu) throw new Error(JSON.stringify(st));
   }
 });
-await step('Échap dans le chat met le jeu en pause', async () => {
+await step('Échap dans le chat le ferme et revient au jeu', async () => {
   await page.keyboard.press('KeyT');
   await page.waitForTimeout(200);
+  if (!(await page.evaluate(() => window.game.ui.chatOpen))) throw new Error('chat non ouvert');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  const st = await page.evaluate(() => ({ chat: window.game.ui.chatOpen, paused: window.game.paused }));
-  if (st.chat || !st.paused) throw new Error(JSON.stringify(st));
-  await click('Reprendre la partie');
+  const st = await page.evaluate(() => ({ chat: window.game.ui.chatOpen, paused: window.game.paused, menu: !!window.game.ui.menu }));
+  if (st.chat || st.paused || st.menu) throw new Error(JSON.stringify(st));
 });
 await step('changer une touche (Avancer -> I) et s\'en servir', async () => {
   await page.evaluate(() => window.game.ui.openPause());
