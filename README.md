@@ -142,7 +142,16 @@ Le monde tourne à 20 ticks par seconde comme l'original ; le rendu interpole le
 
 ## Tests
 
-Les tests lancent le jeu dans Chromium sans interface (Playwright) :
+Les tests lancent le jeu dans Chromium sans interface (Playwright). À faire une seule fois :
+
+```
+npm install
+npx playwright install chromium
+```
+
+Sous Linux, s'il manque des bibliothèques système : `npx playwright install --with-deps chromium`. Pour que `logic-test`, `feature-test` et `menu-test` utilisent un Chrome déjà installé, indiquez son chemin dans la variable `CHROMIUM_PATH`.
+
+Ensuite :
 
 - `node tools/logic-test.mjs` rejoue toute la progression (artisanat, four, minage, portails, yeux de l'Ender, dragon, générique, sauvegarde) ;
 - `node tools/feature-test.mjs` vérifie les autres mécaniques (lit, portes, TNT, creeper, squelette, zombie, seaux, agriculture, apparitions, enchantement, commerce, alambic, mort) ;
