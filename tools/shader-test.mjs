@@ -67,7 +67,8 @@ const audio = await page.evaluate(async () => {
 console.log('audio', JSON.stringify(audio));
 
 await page.evaluate(() => window.game.newWorld({ name: 'Shader', seed: '777', gamemode: 'creative', bonus: false }));
-console.log('playing:', await wait(() => window.game.state === 'playing', 120000));
+const playing = await wait(() => window.game.state === 'playing', 120000);
+console.log('playing:', playing);
 await page.waitForTimeout(4000);
 
 const shot = async (name, setup, ms = 1500, arg = null) => {
@@ -117,3 +118,6 @@ await page.screenshot({ path: join(shots, 'sh_opt_controls.png') });
 console.log('errors:', errors.length ? errors.slice(0, 15).join('\n') : 'none');
 await browser.close();
 server.close();
+// code de sortie : échec si le monde ou le mode shader ne s'est pas lancé, ou si le jeu a signalé une erreur
+const graves = errors.filter((e) => !e.startsWith('[warning]') && !e.includes('Failed to load resource'));
+process.exit(playing && stats.fancy && !stats.err && !graves.length ? 0 : 1);

@@ -1,0 +1,55 @@
+name: Tests du jeu
+
+# Construit le jeu et lance les tests de tools/ à chaque push et à chaque pull request.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouveau push sur la même branche annule la vérification précédente, devenue inutile.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.nom }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # un test en échec n'empêche pas de voir le résultat des autres
+      matrix:
+        # perf-test, hitch-test, profile et bench mesurent la vitesse : ils dépendent de la machine
+        # et ne disent pas si le jeu marche, donc ils ne sont pas lancés ici.
+        include:
+          - { nom: Démarrage du jeu construit, commande: smoke-test.mjs basic /dist/minecraft.html }
+          - { nom: Progression complète, commande: logic-test.mjs }
+          - { nom: Mécaniques de jeu, commande: feature-test.mjs }
+          - { nom: Menus, commande: menu-test.mjs }
+          - { nom: Shaders et sons, commande: shader-test.mjs }
+          - { nom: Musique, commande: music-test.mjs }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Construire le jeu
+        run: npm run build
+      - name: Installer Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Lancer le test
+        run: node tools/${{ matrix.commande }}
+      - name: Garder les captures d'écran en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: captures-${{ strategy.job-index }}
+          path: tools/shots/
+          if-no-files-found: ignore
+          retention-days: 7
