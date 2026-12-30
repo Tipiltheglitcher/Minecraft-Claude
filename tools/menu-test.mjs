@@ -1,12 +1,9 @@
 // Test des menus par de vrais clics
-import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('/opt/node22/lib/node_modules/playwright')); }
+import { launchChromium } from './browser.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shots = join(root, 'tools/shots');
 mkdirSync(shots, { recursive: true });
@@ -21,7 +18,7 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, r));
 const url = `http://localhost:${server.address().port}/${process.argv[2] || 'index.html'}`;
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchChromium({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push('[pageerror] ' + e.message));
@@ -66,7 +63,7 @@ await step('inventaire au clavier (E)', async () => {
   await page.keyboard.press('KeyE');
   await page.waitForTimeout(300);
 });
-await step('Échap dans l\'inventaire et la table de craft met le jeu en pause', async () => {
+await step('Échap dans l\'inventaire et la table de craft ferme la fenêtre et revient au jeu', async () => {
   for (const open of ['KeyE', 'craft']) {
     if (open === 'KeyE') await page.keyboard.press('KeyE');
     else await page.evaluate(() => window.game.ui.openCrafting());
@@ -74,19 +71,18 @@ await step('Échap dans l\'inventaire et la table de craft met le jeu en pause',
     if (!(await page.evaluate(() => !!window.game.ui.screen))) throw new Error('écran non ouvert (' + open + ')');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
-    const st = await page.evaluate(() => ({ screen: !!window.game.ui.screen, paused: window.game.paused, pause: !!(window.game.ui.menu && window.game.ui.menu.isPause) }));
-    if (st.screen || !st.paused || !st.pause) throw new Error(JSON.stringify(st));
-    await click('Reprendre la partie');
+    const st = await page.evaluate(() => ({ screen: !!window.game.ui.screen, paused: window.game.paused, menu: !!window.game.ui.menu }));
+    if (st.screen || st.paused || st.menu) throw new Error(JSON.stringify(st));
   }
 });
-await step('Échap dans le chat met le jeu en pause', async () => {
+await step('Échap dans le chat le ferme et revient au jeu', async () => {
   await page.keyboard.press('KeyT');
   await page.waitForTimeout(200);
+  if (!(await page.evaluate(() => window.game.ui.chatOpen))) throw new Error('chat non ouvert');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  const st = await page.evaluate(() => ({ chat: window.game.ui.chatOpen, paused: window.game.paused }));
-  if (st.chat || !st.paused) throw new Error(JSON.stringify(st));
-  await click('Reprendre la partie');
+  const st = await page.evaluate(() => ({ chat: window.game.ui.chatOpen, paused: window.game.paused, menu: !!window.game.ui.menu }));
+  if (st.chat || st.paused || st.menu) throw new Error(JSON.stringify(st));
 });
 await step('changer une touche (Avancer -> I) et s\'en servir', async () => {
   await page.evaluate(() => window.game.ui.openPause());

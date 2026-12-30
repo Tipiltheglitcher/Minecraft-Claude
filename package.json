@@ -10,7 +10,8 @@
     "test": "node tools/smoke-test.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "playwright": "1.63.0"
   },
   "license": "MIT"
 }
