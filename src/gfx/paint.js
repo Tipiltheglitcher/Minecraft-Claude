@@ -22,6 +22,15 @@ export function mix(a, b, t) {
   ];
 }
 
+// Rampe de tons façon gouache : ombres plus froides, lumières plus chaudes.
+// k va de -2 (ombre) à 2 (lumière) ; hue = 0 garde un gris neutre (textures teintées par biome)
+export function tone(c, k, amp = 0.1, hue = 1) {
+  c = hex(c);
+  const f = 1 + k * amp, h = k * amp * 34 * hue;
+  return [clamp255(c[0] * f + h * 0.7), clamp255(c[1] * f + h * 0.15), clamp255(c[2] * f - h * 0.8), c[3] ?? 255];
+}
+const clamp255 = (v) => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
+
 export class Painter {
   constructor(name, size = 16) {
     this.size = size;
@@ -53,11 +62,30 @@ export class Painter {
     return this;
   }
   clear() { this.data.fill(0); return this; }
-  // Bruit de luminosité par pixel
-  noise(c, amp = 0.1, x0 = 0, y0 = 0, w = this.size, h = this.size) {
-    c = hex(c);
-    for (let y = y0; y < y0 + h; y++)
-      for (let x = x0; x < x0 + w; x++) this.set(x, y, shade(c, 1 + (this.r() * 2 - 1) * amp));
+  // Champ de bruit lissé et répétable (raccord sans couture) ; cx, cy = nombre de cellules
+  field(cx = 4, cy = cx) {
+    const s = this.size, g = new Float32Array(cx * cy), out = new Float32Array(s * s);
+    for (let i = 0; i < g.length; i++) g[i] = this.rng() * 2 - 1;
+    for (let y = 0; y < s; y++) {
+      const v = (y / s) * cy, y0 = v | 0, y1 = (y0 + 1) % cy; let ty = v - y0; ty = ty * ty * (3 - 2 * ty);
+      for (let x = 0; x < s; x++) {
+        const u = (x / s) * cx, x0 = u | 0, x1 = (x0 + 1) % cx; let tx = u - x0; tx = tx * tx * (3 - 2 * tx);
+        const a = g[y0 * cx + x0], b = g[y0 * cx + x1], c = g[y1 * cx + x0], d = g[y1 * cx + x1];
+        out[y * s + x] = (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
+      }
+    }
+    return out;
+  }
+  // Aplat peint : grandes taches de 5 tons au plus, au lieu d'un grain pixel par pixel
+  // (plus lisible, et ne scintille pas au loin)
+  noise(c, amp = 0.1, x0 = 0, y0 = 0, w = this.size, h = this.size, cx = 4, cy = cx, hue = 1) {
+    const big = this.field(cx, cy), fine = this.field(8, 8), s = this.size;
+    const tones = [-2, -1, 0, 1, 2].map((k) => tone(c, k, amp * 0.8, hue));
+    for (let y = Math.max(0, y0); y < Math.min(s, y0 + h); y++)
+      for (let x = Math.max(0, x0); x < Math.min(s, x0 + w); x++) {
+        const v = big[y * s + x] * 2.4 + fine[y * s + x] * 1.1;
+        this.set(x, y, tones[2 + Math.max(-2, Math.min(2, Math.round(v)))]);
+      }
     return this;
   }
   rect(x, y, w, h, c) {

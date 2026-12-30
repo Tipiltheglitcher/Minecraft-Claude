@@ -27,6 +27,7 @@ export class Audio {
     this.pumping = false;
     this.envState = { under: false, reverb: 0.1 };
     this.requested = new Set();
+    this.lastVariant = new Map();
     // pré-calcul en tâche de fond (workers si possible) pendant l'écran titre
     setTimeout(() => this.prewarm(), 100);
   }
@@ -65,8 +66,7 @@ export class Audio {
   }
 
   hasData(name, v) {
-    const arr = this.data.get(name);
-    return !!(arr && arr[v]);
+    return !!(this.data.get(name)?.[v] || this.buffers.get(name)?.[v]);
   }
 
   storeData(name, v, d) {
@@ -112,7 +112,10 @@ export class Audio {
   getBuffer(name, v) {
     let arr = this.buffers.get(name);
     if (!arr) { arr = []; this.buffers.set(name, arr); }
-    if (!arr[v]) arr[v] = this.toBuffer(this.ensureData(name, v));
+    if (!arr[v]) {
+      arr[v] = this.toBuffer(this.ensureData(name, v));
+      this.data.get(name)[v] = null; // l'AudioBuffer a sa propre copie : inutile de garder les deux
+    }
     return arr[v];
   }
 
@@ -318,7 +321,10 @@ export class Audio {
     const dest = this.out(x, y, z, vol * (GAIN[name] ?? 1), range);
     if (!dest) return;
     let buffer;
+    // jamais deux fois de suite la même variante
     let v = Math.floor(Math.random() * nv);
+    if (nv > 1 && v === this.lastVariant.get(name)) v = (v + 1) % nv;
+    this.lastVariant.set(name, v);
     if (!this.hasData(name, v)) {
       // pas encore calculé : on le demande et on prend une autre variante prête ;
       // calcul immédiat seulement sans workers
