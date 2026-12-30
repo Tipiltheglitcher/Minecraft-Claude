@@ -32,34 +32,32 @@ export function createTextureArray(gl, layers, size, opts = {}) {
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
   const levels = opts.mipmaps ? Math.min(opts.maxLevel ?? 4, Math.log2(size)) : 0;
   gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels + 1, gl.RGBA8, size, size, layers.length);
-  const buf = new Uint8Array(size * size * 4);
-  for (let i = 0; i < layers.length; i++) {
-    buf.set(layers[i]);
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-    let src = layers[i];
-    let s = size;
-    for (let lv = 1; lv <= levels; lv++) {
-      const ns = s >> 1;
-      const dst = new Uint8Array(ns * ns * 4);
+  const n = layers.length;
+  let s = size, src = new Uint8Array(s * s * 4 * n);
+  layers.forEach((l, i) => src.set(l, i * s * s * 4));
+  // un seul envoi par niveau pour toutes les couches
+  const upload = (lv, d, sz) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, lv, 0, 0, 0, sz, sz, n, gl.RGBA, gl.UNSIGNED_BYTE, d);
+  upload(0, src, s);
+  for (let lv = 1; lv <= levels; lv++) {
+    const ns = s >> 1, dst = new Uint8Array(ns * ns * 4 * n);
+    for (let i = 0; i < n; i++) {
+      const so = i * s * s * 4, d0 = i * ns * ns * 4;
       for (let y = 0; y < ns; y++)
         for (let x = 0; x < ns; x++) {
-          let r = 0, g = 0, b = 0, a = 0, n = 0, amax = 0;
-          for (let dy = 0; dy < 2; dy++)
-            for (let dx = 0; dx < 2; dx++) {
-              const o = ((y * 2 + dy) * s + x * 2 + dx) * 4;
-              const al = src[o + 3];
-              if (al > amax) amax = al;
-              if (al > 0) { r += src[o]; g += src[o + 1]; b += src[o + 2]; n++; }
-              a += al;
-            }
-          const o = (y * ns + x) * 4;
-          if (n) { dst[o] = r / n; dst[o + 1] = g / n; dst[o + 2] = b / n; }
+          const o0 = so + (y * 2 * s + x * 2) * 4;
+          let r = 0, g = 0, b = 0, a = 0, amax = 0;
+          for (let k = 0; k < 4; k++) {
+            const o = o0 + ((k >> 1) * s + (k & 1)) * 4, al = src[o + 3];
+            if (al > amax) amax = al;
+            r += src[o] * al; g += src[o + 1] * al; b += src[o + 2] * al; a += al;
+          }
+          const o = d0 + (y * ns + x) * 4;
+          if (a) { dst[o] = r / a; dst[o + 1] = g / a; dst[o + 2] = b / a; }
           dst[o + 3] = opts.keepAlpha ? amax : a / 4;
         }
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, lv, 0, 0, i, ns, ns, 1, gl.RGBA, gl.UNSIGNED_BYTE, dst);
-      src = dst;
-      s = ns;
     }
+    upload(lv, dst, ns);
+    src = dst; s = ns;
   }
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, levels ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);

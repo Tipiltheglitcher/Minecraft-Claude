@@ -3,7 +3,7 @@ import { SOUND_NAMES, synth, loudness, harshness } from '../src/game/sfx.js';
 
 const rows = [];
 for (const n of SOUND_NAMES) {
-  const d = synth(n, 0);
+  const d = synth(n, 0, true);
   const c = d.channels[0];
   let pk = 0;
   for (let i = 0; i < c.length; i++) pk = Math.max(pk, Math.abs(c[i]));
