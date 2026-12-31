@@ -11,6 +11,7 @@ export class Input {
     this.clicked = { left: false, right: false, middle: false };
     this.locked = false;
     this.dragLook = false;
+    this.look = { px: 0, py: 0, time: 0, held: null }; // filtre des à-coups de la souris
     this.lastTap = {};
     this.touch = { active: false, moveId: null, lookId: null, mx: 0, my: 0, sx: 0, sy: 0, lx: 0, ly: 0, sprint: false, holding: null, lastTouch: 0 };
     this.bind();
@@ -75,8 +76,7 @@ export class Input {
       // vraie souris (pas un événement simulé après un appui tactile) : on quitte le mode tactile
       if ((e.movementX || e.movementY) && performance.now() - this.touch.lastTouch > 1500) this.game.ui.setTouchMode(false);
       if (this.locked || (this.dragLook && (e.buttons & 1 || e.buttons & 2) && !this.game.ui.screenOpen())) {
-        this.mouse.dx += e.movementX || 0;
-        this.mouse.dy += e.movementY || 0;
+        this.mouseLook(e.movementX || 0, e.movementY || 0, e.timeStamp);
       }
     });
     c.addEventListener('wheel', (e) => {
@@ -85,18 +85,45 @@ export class Input {
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.canvas;
+      this.look = { px: 0, py: 0, time: performance.now(), held: null };
       if (this.locked) { this.dragLook = false; this.lockWorked = true; }
       if (!this.locked && this.game.state === 'playing' && !this.game.ui.screenOpen() && !this.dragLook && !this.ignoreUnlock) {
         this.game.ui.openPause();
       }
       this.ignoreUnlock = false;
     });
-    document.addEventListener('pointerlockerror', () => this.lockError());
+    // si requestPointerLock renvoie une promesse, c'est elle qui signale l'échec
+    document.addEventListener('pointerlockerror', () => { if (!this.lockPromise) this.lockError(); });
     // tactile
     c.addEventListener('touchstart', (e) => this.onTouch(e, 'start'), { passive: false });
     c.addEventListener('touchmove', (e) => this.onTouch(e, 'move'), { passive: false });
     c.addEventListener('touchend', (e) => this.onTouch(e, 'end'), { passive: false });
     c.addEventListener('touchcancel', (e) => this.onTouch(e, 'cancel'), { passive: false });
+  }
+
+  // Souris capturée, le navigateur (surtout Chrome et Edge sous Windows) envoie parfois un mouvement
+  // isolé de plusieurs centaines de pixels : la vue se « téléporte ». Un mouvement trop brusque par
+  // rapport au précédent est retenu jusqu'au suivant : s'il continue dans le même sens, c'est un vrai
+  // geste rapide et rien n'est perdu ; sinon c'est un à-coup, on l'ignore.
+  mouseLook(dx, dy, time) {
+    if (!dx && !dy) return;
+    const L = this.look;
+    // (px, py) va-t-il dans le même sens que (x, y), avec au moins le quart de son ampleur ?
+    const follows = (x, y, px, py) => x * px + y * py >= 0.25 * (x * x + y * y);
+    // après une image lente, un seul événement regroupe plus de mouvement : la limite suit le temps écoulé
+    const limit = Math.max(150, 10 * Math.min(250, time - L.time));
+    L.time = time;
+    if (L.held) {
+      const [hx, hy] = L.held;
+      L.held = null;
+      if (follows(hx, hy, dx, dy)) {
+        this.mouse.dx += hx; this.mouse.dy += hy;
+        L.px = hx; L.py = hy;
+      }
+    }
+    if (Math.hypot(dx, dy) > limit && !follows(dx, dy, L.px, L.py)) { L.held = [dx, dy]; return; }
+    this.mouse.dx += dx; this.mouse.dy += dy;
+    L.px = dx; L.py = dy;
   }
 
   // soft : en cas de refus, on reste en jeu avec « Cliquez pour jouer » au lieu d'ouvrir la pause
@@ -105,8 +132,16 @@ export class Input {
     if (this.game.state !== 'playing' || this.game.ui.touchMode) return;
     this.softUntil = soft ? performance.now() + 1500 : 0;
     try {
-      const p = this.canvas.requestPointerLock();
-      if (p && p.catch) p.catch(() => this.lockError());
+      // mouvement brut de la souris (sans l'accélération de Windows), comme Minecraft ;
+      // si le système ne le permet pas, verrouillage ordinaire
+      const p = this.canvas.requestPointerLock({ unadjustedMovement: true });
+      this.lockPromise = !!(p && p.catch);
+      if (this.lockPromise) {
+        p.catch((e) => {
+          if (e && e.name === 'NotSupportedError') return this.canvas.requestPointerLock();
+          throw e;
+        }).catch(() => this.lockError());
+      }
     } catch (e) {
       this.lockError();
     }
