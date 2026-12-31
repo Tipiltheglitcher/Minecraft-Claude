@@ -154,6 +154,8 @@ npx playwright install chromium
 
 Sous Linux, s'il manque des bibliothèques système : `npx playwright install --with-deps chromium`. Pour que `logic-test`, `feature-test` et `menu-test` utilisent un Chrome déjà installé, indiquez son chemin dans la variable `CHROMIUM_PATH`.
 
+GitHub lance aussi ces tests tout seul à chaque push et à chaque pull request (`.github/workflows/tests.yml`), sauf les mesures de vitesse (`perf-test`, `hitch-test`, `profile`, `bench`). Le résultat s'affiche dans l'onglet Actions et en bas de chaque pull request.
+
 Ensuite :
 
 - `node tools/logic-test.mjs` rejoue toute la progression (artisanat, four, minage, portails, yeux de l'Ender, dragon, générique, sauvegarde) ;

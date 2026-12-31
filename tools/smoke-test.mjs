@@ -230,3 +230,6 @@ console.log('--- erreurs (' + errors.length + ') ---');
 for (const e of errors.slice(0, 40)) console.log(e);
 await browser.close();
 server.close();
+// code de sortie : échec si le monde ne s'est pas chargé ou si le jeu a signalé une erreur
+const graves = errors.filter((e) => !e.startsWith('[warning]') && !e.includes('Failed to load resource'));
+process.exit(ok && !graves.length ? 0 : 1);
